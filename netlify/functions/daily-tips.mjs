@@ -545,7 +545,7 @@ async function postToTelegram(channel, htmlMessage) {
     throw new Error(`Missing Telegram Chat ID for channel: ${channel}`);
   }
 
-  const url = `https://telegram.org{token}/sendMessage`;
+    const url = `https://telegram.org{token}/sendMessage`;
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
