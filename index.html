@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Love To Bet | Alistair Vance — Form Expert &amp; Gold Star Engine</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: Arial, Helvetica, sans-serif; color: #334155; background: #f8fafc; line-height: 1.6; }
+    .container { max-width: 1020px; margin: 0 auto; padding: 0 20px; }
+    header { background: #061128; color: #fff; padding: 14px 0; border-bottom: 3px solid #d99b26; }
+    .nav { display: flex; justify-content: space-between; align-items: center; }
+    .brand { display: flex; align-items: center; gap: 12px; font-size: 1.4rem; font-weight: bold; color: #fff; text-decoration: none; }
+    .brand img { height: 44px; width: 44px; border-radius: 8px; object-fit: cover; }
+    .brand span { color: #d99b26; }
+    .btn { display: inline-block; background: #d99b26; color: #061128; padding: 12px 22px; border-radius: 6px; text-decoration: none; font-weight: bold; text-align: center; }
+    .btn-blue { background: #1d63dc; color: #fff; margin-left: 10px; }
+    .btn-green { background: #059669; color: #fff; width: 100%; }
+    .btn-navy { background: #061128; color: #fff; border: 1px solid #d99b26; width: 100%; }
+    .banner-box { background: #061128; text-align: center; border-bottom: 3px solid #d99b26; }
+    .banner-box img { width: 100%; max-width: 1020px; max-height: 280px; object-fit: cover; display: block; margin: 0 auto; }
+    .hero { background: #0c1f45; color: #fff; padding: 45px 0; }
+    .hero-grid { display: flex; flex-wrap: wrap; gap: 30px; align-items: center; }
+    .hero-text { flex: 1 1 520px; }
+    .hero-pic { flex: 1 1 280px; text-align: center; }
+    .hero-pic img { width: 100%; max-width: 340px; border-radius: 12px; border: 3px solid #d99b26; }
+    .badge { display: inline-block; background: #1d63dc; color: #fff; padding: 5px 14px; border-radius: 20px; font-size: 0.8rem; font-weight: bold; margin-bottom: 14px; }
+    .hero h1 { font-size: 2rem; line-height: 1.25; margin-bottom: 14px; }
+    .hero p { font-size: 1.05rem; color: #e2e8f0; margin-bottom: 24px; }
+    .stats { background: #fff; padding: 25px 0; border-bottom: 1px solid #cbd5e1; }
+    .stats-grid { display: flex; flex-wrap: wrap; justify-content: space-around; text-align: center; gap: 20px; }
+    .stat-num { font-size: 1.75rem; font-weight: bold; color: #061128; }
+    .stat-label { font-size: 0.9rem; color: #64748b; font-weight: bold; }
+    .main { padding: 40px 20px; max-width: 1020px; margin: 0 auto; }
+    .card { background: #fff; padding: 28px; border-radius: 10px; border: 1px solid #cbd5e1; margin-bottom: 24px; }
+    h2 { font-size: 1.65rem; color: #061128; margin-bottom: 14px; }
+    .ledger-grid { display: flex; flex-wrap: wrap; gap: 16px; margin: 18px 0 8px; }
+    .ledger-box { flex: 1 1 210px; background: #f1f5f9; border-top: 4px solid #1d63dc; padding: 18px; border-radius: 8px; }
+    .ledger-box.gold { background: #fffbeb; border-top-color: #d99b26; }
+    .ledger-box.green { background: #ecfdf5; border-top-color: #059669; }
+    .ledger-title { font-size: 0.8rem; text-transform: uppercase; color: #64748b; font-weight: bold; }
+    .ledger-val { font-size: 1.5rem; font-weight: bold; color: #061128; margin: 6px 0 4px; }
+    .featured-win { background: #061128; color: #fff; border: 2px solid #d99b26; border-radius: 8px; padding: 18px; margin: 18px 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; }
+    .featured-win strong { color: #d99b26; font-size: 1.25rem; }
+    .featured-tag { background: #d99b26; color: #061128; font-size: 0.78rem; font-weight: bold; padding: 4px 10px; border-radius: 4px; }
+    .winners { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+    .pill { background: #fef3c7; border-left: 4px solid #d99b26; padding: 8px 14px; border-radius: 4px; font-weight: bold; color: #061128; }
+    .quote { font-style: italic; border-left: 4px solid #1d63dc; padding-left: 14px; margin-top: 16px; color: #061128; }
+    .pricing { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; margin-top: 22px; }
+    .plan { background: #fff; border: 2px solid #cbd5e1; border-radius: 10px; padding: 22px; display: flex; flex-direction: column; justify-content: space-between; }
+    .plan.vip { border-color: #d99b26; }
+    .plan.pro { border-color: #059669; }
+    .plan-tag { display: inline-block; font-size: 0.72rem; font-weight: bold; padding: 3px 9px; border-radius: 4px; margin-bottom: 8px; }
+    .price { font-size: 1.85rem; font-weight: bold; color: #061128; margin: 8px 0; }
+    .price span { font-size: 0.9rem; color: #64748b; font-weight: normal; }
+    .plan ul { list-style: none; margin: 12px 0 20px; font-size: 0.92rem; }
+    .plan li { padding: 5px 0; }
+    .plan li::before { content: "✓ "; color: #059669; font-weight: bold; }
+    footer { background: #061128; color: #94a3b8; padding: 30px 20px; font-size: 0.85rem; text-align: center; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div class="container nav">
+    <a href="#" class="brand">
+      <img src="logo.jpg" alt="Love To Bet Logo" />
+      <div>LOVE <span>TO BET</span></div>
+    </a>
+    <a href="#join" class="btn">Join VIP</a>
+  </div>
+</header>
+
+<div class="banner-box">
+  <img src="banner.jpg" alt="Love To Bet Banner" />
+</div>
+
+<div class="hero">
+  <div class="container hero-grid">
+    <div class="hero-text">
+      <div class="badge">OVER £50,000+ VERIFIED PROFIT SINCE INCEPTION</div>
+      <h1>Form Expert Combining Natural Race Feel, a Sharp Eye &amp; Mathematical Precision</h1>
+      <p>Welcome to <strong>Love To Bet</strong>, led by <strong>Alistair Vance</strong>. Blending a rare inner feel and touch for how races unfold with a sharp eye for form and our mathematical <strong>Gold Star &amp; Place-Only</strong> engines to uncover horses the market underestimates.</p>
+      <a href="#join" class="btn">Join VIP — £29.99/mo</a>
+      <a href="https://t.me/LoveToBetFree" class="btn btn-blue">Free Saturday Telegram</a>
+    </div>
+    <div class="hero-pic">
+      <img src="brett.jpg" alt="Alistair Vance — Form Expert" />
+    </div>
+  </div>
+</div>
+
+<div class="stats">
+  <div class="container stats-grid">
+    <div>
+      <div class="stat-num">£50,000+</div>
+      <div class="stat-label">Verified On-Course &amp; Proofed Profit</div>
+    </div>
+    <div>
+      <div class="stat-num">+200 pts/yr</div>
+      <div class="stat-label">5-Year Proven Place-Only Strategy</div>
+    </div>
+    <div>
+      <div class="stat-num">125/1 Winner</div>
+      <div class="stat-label">Splintered (Wolverhampton, 31 July)</div>
+    </div>
+  </div>
+</div>
+
+<div class="main">
+  <div class="card">
+    <h2>Form Expertise, Race Feel &amp; Mathematical Edge</h2>
+    <p>Most punters bet on reputation, hype, and short-priced favourites. At <strong>Love To Bet</strong>, <strong>Alistair Vance</strong> approaches the form book with a rare combination: a sharp eye for subtle race clues, a natural inner feel and touch for how a race will be run, and a disciplined, mathematical mind.</p><br>
+    <p>Over three decades studying British racing, Alistair has honed the ability to spot when a horse's true merit is hidden behind an unlucky run, the wrong trip, or an overreaction in the morning market.</p><br>
+    <p>Today, that instinct powers both our flagship <strong>Gold Star &amp; Next Best</strong> high-class selections and our unique <strong>5-Year Proven Place-Only Strategy</strong>—built for punters who demand high strike rates and consistent bank growth.</p>
+  </div>
+
+  <div class="card">
+    <h2>Verified Profit Ledger: £50,000+ Since Inception</h2>
+    <p>Clear bottom-line performance across our on-course, proofed, and mathematical systems (to £25/pt level stakes):</p>
+    <div class="ledger-grid">
+      <div class="ledger-box gold">
+        <div class="ledger-title">Cumulative Net Profit</div>
+        <div class="ledger-val">£50,000+</div>
+        <div>Sustained long-term return since inception</div>
+      </div>
+            <div class="ledger-box green">
+        <div class="ledger-title">5-Year Place-Only System</div>
+        <div class="ledger-val">+200 pts / yr</div>
+        <div>Proven level-stakes profit every year for 5 years</div>
+      </div>
+      <div class="ledger-box">
+        <div class="ledger-title">Year 1 Proofed Surge</div>
+        <div class="ledger-val">+132.72 pts</div>
+        <div>44% ROI across high-class selections</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Signature Long-Shot Winners</h2>
+    <p>When a sharp eye for form meets mathematical value in a competitive heat, we are never afraid to back our judgement at big prices:</p>
+
+    <div class="featured-win">
+      <div>
+        <span class="featured-tag">RECENT LANDMARK WINNER</span><br>
+        <strong>SPLINTERED — WON 125/1</strong><br>
+        <span>Wolverhampton • 31st July 2026</span>
+      </div>
+      <div style="font-weight:bold; color:#cbd5e1;">Flagged by Gold Star Value Engine</div>
+    </div>
+
+    <div class="winners">
+
+      <div class="pill">El Jefe — Won 80/1</div>
+      <div class="pill">Martator — Won 66/1</div>
+      <div class="pill">White Noise — Won 66/1</div>
+      <div class="pill">Belfast Banter — Won 50/1</div>
+      <div class="pill">Indefatigable — Won 50/1</div>
+      <div class="pill">Chiefofchiefs — Won 50/1</div>
+      <div class="pill">Bacchus — Won 50/1</div>
+      <div class="pill">Kilbricken Storm — Won 50/1</div>
+      <div class="pill">Mr Professor — Won 50/1</div>
+      <div class="pill">Plus many more 40/1 &amp; 33/1 Winners</div>
+    </div>
+    <div class="quote">"Just like to say well done for an incredible Cheltenham. I was up 63 points! Brilliant." — <strong>Alastair T, Member</strong></div>
+    <div class="quote">"Thanks for a great festival! Put doubles, trebles and 4-folds on your selections and that added a tidy sum." — <strong>David G, Member</strong></div>
+  </div>
+
+  <div id="join">
+    <h2>Choose Your Love To Bet Package</h2>
+    <p>Instant automated Telegram delivery straight to your phone, tablet, or desktop.</p>
+    <div class="pricing">
+      <div class="plan">
+        <div>
+          <span class="plan-tag" style="background:#e2e8f0; color:#061128;">UP TO 4 DAYS ACCESS</span>
+          <h3>Festival &amp; Weekend Pass</h3>
+          <div class="price">£11.99 <span>/ one-off</span></div>
+          <ul>
+            <li>Up to 4 days of full VIP selections (Fridays &amp; Saturdays or full 4-day festivals)</li>
+            <li>Covers Cheltenham, Royal Ascot, Aintree &amp; every weekend card</li>
+            <li>Instant VIP Telegram access — no recurring bill</li>
+          </ul>
+        </div>
+        <a href="https://whop.com/love-to-bet/festival-weekend-pass-19-99-one-off" class="btn btn-blue" style="margin-left:0; width:100%;">Get Weekend / Festival Pass</a>
+      </div>
+
+      <div class="plan pro">
+        <div>
+          <span class="plan-tag" style="background:#d1fae5; color:#065f46;">5-YEAR PROVEN (+200 PTS/YR)</span>
+          <h3>Place-Only Pro Strategy</h3>
+          <div class="price">£19.99 <span>/ month</span></div>
+          <ul>
+            <li>Exclusive 5-year proven Place-Only selections (+200 pts/yr level stakes)</li>
+            <li>Settled to <strong>Betfair SP (BSP)</strong> — Betfair Exchange account required</li>
+            <li><a href="https://betfair.com" target="_blank" style="color:#059669; font-weight:bold;">Need a Betfair account? Open one here &rarr;</a></li>
+            <li>Instant Place-Only Telegram access</li>
+          </ul>
+        </div>
+        <a href="https://whop.com/love-to-bet/place-only-pro-strategy-29-99-month" class="btn btn-green">Join Place-Only Pro</a>
+      </div>
+
+      <div class="plan vip">
+  <div>
+    <h3>Full VIP Access — Selective Quality &amp; Festival Edge</h3>
+    <div class="price">£29.99 <span>/ month</span></div>
+    <ul>
+      <li><strong>Quality Over Quantity:</strong> Focused on high-grade weekend cards, premier handicaps, and major festivals—we never force bets on poor-grade weekday racing.</li>
+      <li><strong>Gold Star &amp; Silver (Next Best) Selections:</strong> Highest-conviction value plays with clear minimum price &amp; Betfair SP protection.</li>
+      <li><strong>All-Inclusive Place-Only Pro:</strong> Includes full access to our 5-year proven Place-Only BSP strategy (+200 pts/yr level stakes).</li>
+      <li><strong>Instant Private Telegram Access:</strong> Automated alerts straight to your phone with one-click cancellation anytime.</li>
+    </ul>
+  </div>
+  <a href="https://whop.com/love-to-bet/love-to-bet-monthly-vip/" class="btn btn-gold">Join Full VIP Access</a>
+</div>
+
+</div></div>
+<br><br>
+<footer>
+  <div class="container">
+    <p><strong>18+ Only. Please Bet Responsibly.</strong> Past performance is not a guarantee of future results. Betting carries risk and banks can go down as well as up. Never bet with money you cannot afford to lose. For free, confidential support visit BeGambleAware.org or call the National Gambling Helpline on 0808 8020 133.</p><br>
+    <p>© 2026 Love To Bet. All rights reserved.</p>
+  </div>
+</footer>
+
+</body>
+</html>
