@@ -8,7 +8,7 @@ const anthropic = new Anthropic({
 const MIDWEEK_ONLY_MODE = false;
 
 async function fetchTodaysRacecards(dateStr) {
-  const indexUrl = `https://racingpost.com{dateStr}`;
+  const indexUrl = `https://www.racingpost.com/racecards/${dateStr}`;
   const res = await fetch(indexUrl, {
     headers: {
       "User-Agent":
@@ -24,7 +24,8 @@ async function fetchTodaysRacecards(dateStr) {
     if (href) {
       if (href.includes(dateStr)) {
         if (/\/\d+$/.test(href)) {
-          raceLinks.add(`https://racingpost.com${href}`);
+          raceLinks.add(`https://www.racingpost.com${href}`);
+
         }
       }
     }
