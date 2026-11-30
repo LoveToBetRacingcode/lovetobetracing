@@ -62,8 +62,6 @@ function parseRacePage(html, url) {
   const goingText = $('[data-test-selector="RC-header__going"]').text().trim();
   const bettingForecast = $('[data-test-selector="RC-bettingForecast"]').text().trim();
 
-  const scottishTracks = Array.of("ayr", "hamilton", "kelso", "musselburgh", "perth");
-  if (scottishTracks.includes(course.toLowerCase())) return null;
 
   const classMatch = classText.match(/Class\s*(\d)/i);
   let raceClass = null;
