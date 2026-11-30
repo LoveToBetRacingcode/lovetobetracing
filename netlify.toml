@@ -1,1 +1,6 @@
+[functions]
+  node_bundler = "esbuild"
+
+[functions."daily-tips"]
+  schedule = "0 9 * * *"
 
