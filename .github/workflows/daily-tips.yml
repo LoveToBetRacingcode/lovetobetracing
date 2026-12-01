@@ -44,8 +44,3 @@ jobs:
             });
           '
 
-              const dryRun = "${{ github.event.inputs.dryRun }}" === "true" ? "true" : "false";
-              const res = await m.handler({ queryStringParameters: { dryRun } });
-              console.log(res.body);
-            });
-          '
