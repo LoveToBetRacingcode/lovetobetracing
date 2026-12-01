@@ -1,0 +1,42 @@
+name: Daily Racing Tips
+
+on:
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+    inputs:
+      dryRun:
+        description: "Run in dry-run mode (true or false)"
+        required: false
+        default: "true"
+
+jobs:
+  run-tips:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run daily-tips function
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_VIP_CHAT_ID: ${{ secrets.TELEGRAM_VIP_CHAT_ID }}
+          TELEGRAM_PLACE_CHAT_ID: ${{ secrets.TELEGRAM_PLACE_CHAT_ID }}
+          TELEGRAM_FREE_CHAT_ID: ${{ secrets.TELEGRAM_FREE_CHAT_ID }}
+        run: |
+          node -e '
+            import("./netlify/functions/daily-tips.mjs").then(async (m) => {
+              const dryRun = "${{ github.event.inputs.dryRun }}" === "true" ? "true" : "false";
+              const res = await m.handler({ queryStringParameters: { dryRun } });
+              console.log(res.body);
+            });
+          '
