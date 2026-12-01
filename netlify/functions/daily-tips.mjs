@@ -1,5 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import * as cheerio from "cheerio";
+import { chromium } from "playwright";
 
 const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY,
@@ -8,62 +9,61 @@ const anthropic = new Anthropic({
 const MIDWEEK_ONLY_MODE = false;
 
 async function fetchTodaysRacecards(dateStr) {
-  const browserHeaders = {
-    "User-Agent":
-      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    "Accept":
-      "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
-    "Accept-Language": "en-GB,en;q=0.9",
-    "Cache-Control": "no-cache",
-    "Referer": "https://racingpost.com",
-  };
-    const baseDomain = "https://www." + "racingpost.com";
+  const baseDomain = "https://www." + "racingpost.com";
   const urlsToTry = Array.of(
     baseDomain + "/racecards",
     baseDomain + "/racecards/" + dateStr
   );
 
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({
+    userAgent:
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    locale: "en-GB",
+  });
+  const page = await context.newPage();
+
   const raceLinks = new Set();
-  for (const indexUrl of urlsToTry) {
-    try {
-      const res = await fetch(indexUrl, { headers: browserHeaders });
-      console.log(`Index ${indexUrl} -> status ${res.status}`);
-      const html = await res.text();
-      const $ = cheerio.load(html);
-
-      $('a[href*="/racecards/"]').each((_, el) => {
-        const href = $(el).attr("href");
-        if (href && href.includes(dateStr) && /\/\d+$/.test(href)) {
-          const fullUrl = href.startsWith("http")
-            ? href
-            : baseDomain + href;
-          raceLinks.add(fullUrl);
-        }
-      });
-      if (raceLinks.size > 0) break;
-    } catch (err) {
-      console.error(`Index fetch failed for ${indexUrl}:`, err.message);
-    }
-  }
-  console.log(`Found ${raceLinks.size} race links for ${dateStr}`);
-
-
   const races = Array.of();
-  for (const url of raceLinks) {
-    try {
-      const rRes = await fetch(url, {
-        headers: {
-          "User-Agent":
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36",
-        },
-      });
-      const rHtml = await rRes.text();
-      const parsed = parseRacePage(rHtml, url);
-      if (parsed) races.push(parsed);
-    } catch (err) {
-      console.error(`Failed fetching ${url}:`, err.message);
+
+  try {
+    for (const indexUrl of urlsToTry) {
+      try {
+        const res = await page.goto(indexUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
+        console.log(`Index ${indexUrl} -> status ${res ? res.status() : "unknown"}`);
+        await page.waitForTimeout(2500);
+        const html = await page.content();
+        const $ = cheerio.load(html);
+
+        $('a[href*="/racecards/"]').each((_, el) => {
+          const href = $(el).attr("href");
+          if (href && href.includes(dateStr) && /\/\d+$/.test(href)) {
+            const fullUrl = href.startsWith("http") ? href : baseDomain + href;
+            raceLinks.add(fullUrl);
+          }
+        });
+        if (raceLinks.size > 0) break;
+      } catch (err) {
+        console.error(`Index fetch failed for ${indexUrl}:`, err.message);
+      }
     }
+    console.log(`Found ${raceLinks.size} race links for ${dateStr}`);
+
+    for (const url of raceLinks) {
+      try {
+        await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
+        await page.waitForTimeout(2000);
+        const rHtml = await page.content();
+        const parsed = parseRacePage(rHtml, url);
+        if (parsed) races.push(parsed);
+      } catch (err) {
+        console.error(`Failed fetching ${url}:`, err.message);
+      }
+    }
+  } finally {
+    await browser.close();
   }
+
   return races;
 }
 
