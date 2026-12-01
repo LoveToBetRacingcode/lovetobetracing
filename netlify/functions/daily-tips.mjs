@@ -210,6 +210,110 @@ function parseRacePage(html, url) {
     runners,
   };
 }
+function parseDistanceToFurlongs(distStr) {
+  const mMatch = distStr.match(/(\d+)m/);
+  const fMatch = distStr.match(/(\d+(?:\.\d+)?)f/);
+  let miles = 0;
+  let furlongs = 0;
+  if (mMatch) miles = parseInt(mMatch.at(1), 10);
+  if (fMatch) furlongs = parseFloat(fMatch.at(1));
+  return miles * 8 + furlongs;
+}
+
+function getTopAdjustedTsQualifiers(runners) {
+  const valid = runners
+    .filter((r) => r.adjustedTs > 0)
+    .sort((a, b) => b.adjustedTs - a.adjustedTs);
+  const distinctScores = Array.from(new Set(valid.map((r) => r.adjustedTs))).slice(0, 2);
+  const selected = Array.of();
+  for (const score of distinctScores) {
+    const tierRunners = valid.filter((r) => r.adjustedTs === score);
+    if (selected.length + tierRunners.length <= 4) {
+      selected.push(...tierRunners);
+    } else {
+      break;
+    }
+  }
+  return selected;
+}
+
+function getTopAdjustedRprQualifiers(runners) {
+  const valid = runners
+    .filter((r) => r.adjustedRpr > 0)
+    .sort((a, b) => b.adjustedRpr - a.adjustedRpr);
+  const distinctScores = Array.from(new Set(valid.map((r) => r.adjustedRpr))).slice(0, 3);
+  const selected = Array.of();
+  for (let i = 0; i < distinctScores.length; i++) {
+    const score = distinctScores.at(i);
+    const tierRunners = valid.filter((r) => r.adjustedRpr === score);
+    if (selected.length + tierRunners.length <= 5) {
+      selected.push(...tierRunners);
+    } else if (i === 2) {
+      if (selected.length < 5) {
+        selected.push(tierRunners.at(0));
+      }
+      break;
+    } else {
+      break;
+    }
+  }
+  return selected;
+}
+
+function evaluateAndRouteRace(race, runDateObj) {
+  const allowedClasses = Array.of(1, 2, 3, 4);
+  const preferredClasses = Array.of(2, 3, 4);
+  const flatCodes = Array.of("FLAT_AW", "FLAT_TURF");
+  const nhCodes = Array.of("HURDLE", "CHASE");
+
+  if (!race.isHandicap || race.isDivided) return Array.of();
+  if (!allowedClasses.includes(race.raceClass)) return Array.of();
+  if (race.activeRunners < 5) return Array.of();
+
+  const turfStart = new Date(Date.UTC(2026, 2, 15));
+  if (race.code === "FLAT_TURF") {
+    if (runDateObj < turfStart) return Array.of();
+  }
+
+  const dist = race.distanceFurlongs;
+  let isSweetSpotDistance = false;
+  if (flatCodes.includes(race.code)) {
+    if (dist >= 7.0) {
+      if (dist <= 12.0) isSweetSpotDistance = true;
+    }
+  }
+  if (nhCodes.includes(race.code)) {
+    if (dist >= 16.0) {
+      if (dist <= 24.0) isSweetSpotDistance = true;
+    }
+  }
+
+  let isPreferredClassSweetSpot = false;
+  if (isSweetSpotDistance) {
+    if (preferredClasses.includes(race.raceClass)) isPreferredClassSweetSpot = true;
+  }
+
+  let isSpecialistSprint = false;
+  if (flatCodes.includes(race.code)) {
+    if (dist >= 5.0) {
+      if (dist < 7.0) {
+        if (preferredClasses.includes(race.raceClass)) {
+          if (race.activeRunners < 10) isSpecialistSprint = true;
+        }
+      }
+    }
+  }
+
+  let isSpecialistStaying = false;
+  if (nhCodes.includes(race.code)) {
+    if (dist > 24.0) isSpecialistStaying = true;
+  }
+
+  if (!isSweetSpotDistance) {
+    if (!isSpecialistSprint) {
+      if (!isSpecialistStaying) return Array.of();
+    }
+  }
 
 
   const tsTop = getTopAdjustedTsQualifiers(race.runners);
