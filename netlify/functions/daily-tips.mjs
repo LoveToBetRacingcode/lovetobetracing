@@ -53,15 +53,122 @@ async function fetchTodaysRacecards(dateStr) {
 function parseRacePage(html, url) {
   const $ = cheerio.load(html);
 
-  const course = $('[data-test-selector="RC-courseHeader__name"]').text().trim();
-  const offTime = $('[data-test-selector="RC-courseHeader__time"]').text().trim();
-  const title = $('[data-test-selector="RC-header__raceInstanceTitle"]').text().trim();
-  const classText = $('[data-test-selector="RC-header__raceClass"]').text().trim();
-  const distText = $('[data-test-selector="RC-header__raceDistanceRound"]').text().trim();
-  const surfaceText = $('[data-test-selector="RC-header__surface"]').text().trim();
-  const goingText = $('[data-test-selector="RC-header__going"]').text().trim();
-  const bettingForecast = $('[data-test-selector="RC-bettingForecast"]').text().trim();
+  let course = $('[data-test-selector="RC-courseHeader__name"]').text().trim();
+  let offTime = $('[data-test-selector="RC-courseHeader__time"]').text().trim();
+  let title = $('[data-test-selector="RC-header__raceInstanceTitle"]').text().trim();
+  let classText = $('[data-test-selector="RC-header__raceClass"]').text().trim();
+  let distText = $('[data-test-selector="RC-header__raceDistanceRound"]').text().trim();
+  let surfaceText = $('[data-test-selector="RC-header__surface"]').text().trim();
+  let goingText = $('[data-test-selector="RC-header__going"]').text().trim();
+  let bettingForecast = $('[data-test-selector="RC-bettingForecast"]').text().trim();
 
+  const runners = Array.of();
+  let nonRunnerCount = 0;
+
+  // 1. Try Next.js __NEXT_DATA__ JSON payload first (used on modern Racing Post SSR pages)
+  const nextDataRaw = $("#__NEXT_DATA__").html();
+  if (nextDataRaw) {
+    try {
+      const nextJson = JSON.parse(nextDataRaw);
+      const pageProps = nextJson?.props?.pageProps || {};
+      const card = pageProps.racecard || pageProps.race || pageProps.data?.racecard || {};
+      const raceInfo = card.race || card;
+      if (raceInfo.courseName) course = raceInfo.courseName;
+      if (raceInfo.raceTime) offTime = raceInfo.raceTime;
+      if (raceInfo.raceTitle) title = raceInfo.raceTitle;
+      if (raceInfo.raceClass) classText = `Class ${raceInfo.raceClass}`;
+      if (raceInfo.distance) distText = raceInfo.distance;
+      if (raceInfo.surface) surfaceText = raceInfo.surface;
+      if (raceInfo.going) goingText = raceInfo.going;
+
+      const rawRunners = card.runners || raceInfo.runners || [];
+      for (const item of rawRunners) {
+        if (item.nonRunner || item.isNonRunner) {
+          nonRunnerCount += 1;
+          continue;
+        }
+        const name = (item.horseName || item.name || "").trim();
+        if (!name) continue;
+        const hasCD = Boolean(item.courseDistanceWinner || item.cd);
+        const hasC = Boolean(item.courseWinner || item.c) || hasCD;
+        const hasD = Boolean(item.distanceWinner || item.d) || hasCD;
+        runners.push({
+          name,
+          hasCD,
+          hasC,
+          hasD,
+          formFigures: String(item.form || item.formFigures || ""),
+          jockey: item.jockeyName || item.jockey?.name || "",
+          trainer: item.trainerName || item.trainer?.name || "",
+          officialRating: String(item.officialRating || item.or || ""),
+          adjustedRpr: parseInt(item.rpr || item.racingPostRating || 0, 10) || 0,
+          adjustedTs: parseInt(item.topspeed || item.ts || 0, 10) || 0,
+          daysSinceLastRun: parseInt(item.daysSinceLastRun || item.dslr || 0, 10) || null,
+          ltoRaceType: String(item.lastRunType || ""),
+          ltoDistanceFurlongs: item.lastRunDistance ? parseDistanceToFurlongs(String(item.lastRunDistance)) : null,
+          ltoGoing: String(item.lastRunGoing || ""),
+          spotlight: String(item.spotlight || item.verdict || ""),
+        });
+      }
+    } catch (_) {
+      // Fall back to DOM parsing below
+    }
+  }
+
+  // 2. Fallback to DOM selectors if __NEXT_DATA__ didn't populate runners
+  if (runners.length === 0) {
+    $('[data-test-selector="RC-cardPage-runnerRow"]').each((_, row) => {
+      const hasNrClass = $(row).hasClass("RC-runnerRow_nonRunner");
+      const nrBadge = $(row).find('[data-test-selector="RC-cardPage-runnerNumber"]').text().trim();
+      if (hasNrClass || /\bNR\b/.test(nrBadge)) {
+        nonRunnerCount += 1;
+        return;
+      }
+
+      const name = $(row).find('[data-test-selector="RC-cardPage-runnerName"]').text().trim();
+      const cdText = $(row).find('[data-test-selector="RC-cardPage-runnerStats-cd"]').text().trim();
+      const formFigures = $(row).find('[data-test-selector="RC-cardPage-runnerForm"]').text().trim();
+      const jockey = $(row).find('[data-test-selector="RC-cardPage-runnerJockey-name"]').text().trim();
+      const trainer = $(row).find('[data-test-selector="RC-cardPage-runnerTrainer-name"]').text().trim();
+      const orText = $(row).find('[data-test-selector="RC-cardPage-runnerOr"]').text().trim();
+      const rprText = $(row).find('[data-test-selector="RC-cardPage-runnerRpr"]').text().trim();
+      const tsText = $(row).find('[data-test-selector="RC-cardPage-runnerTs"]').text().trim();
+      const dslrText = $(row).find('[data-test-selector="RC-cardPage-runnerStats-lastRun"]').text().trim();
+      const spotlight = $(row).find('[data-test-selector="RC-cardPage-runnerSpotlight"]').text().trim();
+
+      const ltoRaceType = $(row).attr("data-lto-type") || "";
+      const ltoDistText = $(row).attr("data-lto-dist") || "";
+      const ltoGoing = $(row).attr("data-lto-going") || "";
+
+      const tokens = cdText.split(/\s+/).filter(Boolean);
+      const hasCD = tokens.includes("CD");
+      const hasC = tokens.includes("C") || hasCD;
+      const hasD = tokens.includes("D") || hasCD;
+
+      let ltoDistanceFurlongs = null;
+      if (ltoDistText) {
+        ltoDistanceFurlongs = parseDistanceToFurlongs(ltoDistText);
+      }
+
+      runners.push({
+        name,
+        hasCD,
+        hasC,
+        hasD,
+        formFigures,
+        jockey,
+        trainer,
+        officialRating: orText,
+        adjustedRpr: parseInt(rprText, 10) || 0,
+        adjustedTs: parseInt(tsText, 10) || 0,
+        daysSinceLastRun: parseInt(dslrText, 10) || null,
+        ltoRaceType,
+        ltoDistanceFurlongs,
+        ltoGoing,
+        spotlight,
+      });
+    });
+  }
 
   const classMatch = classText.match(/Class\s*(\d)/i);
   let raceClass = null;
@@ -82,60 +189,8 @@ function parseRacePage(html, url) {
   }
 
   const distanceFurlongs = parseDistanceToFurlongs(distText);
-  const runners = Array.of();
-  let nonRunnerCount = 0;
 
-  $('[data-test-selector="RC-cardPage-runnerRow"]').each((_, row) => {
-    const hasNrClass = $(row).hasClass("RC-runnerRow_nonRunner");
-    const hasNrText = $(row).text().includes("NR");
-    if (hasNrClass || hasNrText) {
-      nonRunnerCount += 1;
-      return;
-    }
-
-    const name = $(row).find('[data-test-selector="RC-cardPage-runnerName"]').text().trim();
-    const cdText = $(row).find('[data-test-selector="RC-cardPage-runnerStats-cd"]').text().trim();
-    const formFigures = $(row).find('[data-test-selector="RC-cardPage-runnerForm"]').text().trim();
-    const jockey = $(row).find('[data-test-selector="RC-cardPage-runnerJockey-name"]').text().trim();
-    const trainer = $(row).find('[data-test-selector="RC-cardPage-runnerTrainer-name"]').text().trim();
-    const orText = $(row).find('[data-test-selector="RC-cardPage-runnerOr"]').text().trim();
-    const rprText = $(row).find('[data-test-selector="RC-cardPage-runnerRpr"]').text().trim();
-    const tsText = $(row).find('[data-test-selector="RC-cardPage-runnerTs"]').text().trim();
-    const dslrText = $(row).find('[data-test-selector="RC-cardPage-runnerStats-lastRun"]').text().trim();
-    const spotlight = $(row).find('[data-test-selector="RC-cardPage-runnerSpotlight"]').text().trim();
-
-    const ltoRaceType = $(row).attr("data-lto-type") || "";
-    const ltoDistText = $(row).attr("data-lto-dist") || "";
-    const ltoGoing = $(row).attr("data-lto-going") || "";
-
-    const tokens = cdText.split(/\s+/).filter(Boolean);
-    const hasCD = tokens.includes("CD");
-    const hasC = tokens.includes("C") || hasCD;
-    const hasD = tokens.includes("D") || hasCD;
-
-    let ltoDistanceFurlongs = null;
-    if (ltoDistText) {
-      ltoDistanceFurlongs = parseDistanceToFurlongs(ltoDistText);
-    }
-
-    runners.push({
-      name,
-      hasCD,
-      hasC,
-      hasD,
-      formFigures,
-      jockey,
-      trainer,
-      officialRating: orText,
-      adjustedRpr: parseInt(rprText, 10) || 0,
-      adjustedTs: parseInt(tsText, 10) || 0,
-      daysSinceLastRun: parseInt(dslrText, 10) || null,
-      ltoRaceType,
-      ltoDistanceFurlongs,
-      ltoGoing,
-      spotlight,
-    });
-  });
+  console.log(`Parsed ${course} ${offTime}: class=${raceClass}, hcap=${isHandicap}, runners=${runners.length}, maxTS=${Math.max(0, ...runners.map(r => r.adjustedTs))}, maxRPR=${Math.max(0, ...runners.map(r => r.adjustedRpr))}`);
 
   return {
     url,
@@ -156,109 +211,6 @@ function parseRacePage(html, url) {
   };
 }
 
-function parseDistanceToFurlongs(distStr) {
-  const mMatch = distStr.match(/(\d+)m/);
-  const fMatch = distStr.match(/(\d+(?:\.\d+)?)f/);
-  let miles = 0;
-  let furlongs = 0;
-  if (mMatch) miles = parseInt(mMatch.at(1), 10);
-  if (fMatch) furlongs = parseFloat(fMatch.at(1));
-  return miles * 8 + furlongs;
-}
-
-function getTopAdjustedTsQualifiers(runners) {
-  const valid = runners
-    .filter((r) => r.adjustedTs > 0)
-    .sort((a, b) => b.adjustedTs - a.adjustedTs);
-  const distinctScores = Array.from(new Set(valid.map((r) => r.adjustedTs))).slice(0, 2);
-  const selected = Array.of();
-  for (const score of distinctScores) {
-    const tierRunners = valid.filter((r) => r.adjustedTs === score);
-    if (selected.length + tierRunners.length <= 4) {
-      selected.push(...tierRunners);
-    } else {
-      break;
-    }
-  }
-  return selected;
-}
-
-function getTopAdjustedRprQualifiers(runners) {
-  const valid = runners
-    .filter((r) => r.adjustedRpr > 0)
-    .sort((a, b) => b.adjustedRpr - a.adjustedRpr);
-  const distinctScores = Array.from(new Set(valid.map((r) => r.adjustedRpr))).slice(0, 3);
-  const selected = Array.of();
-  for (let i = 0; i < distinctScores.length; i++) {
-    const score = distinctScores.at(i);
-    const tierRunners = valid.filter((r) => r.adjustedRpr === score);
-    if (selected.length + tierRunners.length <= 5) {
-      selected.push(...tierRunners);
-    } else if (i === 2) {
-      if (selected.length < 5) {
-        selected.push(tierRunners.at(0));
-      }
-      break;
-    } else {
-      break;
-    }
-  }
-  return selected;
-}
-function evaluateAndRouteRace(race, runDateObj) {
-  const allowedClasses = Array.of(1, 2, 3, 4);
-  const preferredClasses = Array.of(2, 3, 4);
-  const flatCodes = Array.of("FLAT_AW", "FLAT_TURF");
-  const nhCodes = Array.of("HURDLE", "CHASE");
-
-  if (!race.isHandicap || race.isDivided) return Array.of();
-  if (!allowedClasses.includes(race.raceClass)) return Array.of();
-  if (race.activeRunners < 5) return Array.of();
-
-  const turfStart = new Date(Date.UTC(2027, 2, 15));
-  if (race.code === "FLAT_TURF") {
-    if (runDateObj < turfStart) return Array.of();
-  }
-
-  const dist = race.distanceFurlongs;
-  let isSweetSpotDistance = false;
-  if (flatCodes.includes(race.code)) {
-    if (dist >= 7.0) {
-      if (dist <= 12.0) isSweetSpotDistance = true;
-    }
-  }
-  if (nhCodes.includes(race.code)) {
-    if (dist >= 16.0) {
-      if (dist <= 24.0) isSweetSpotDistance = true;
-    }
-  }
-
-  let isPreferredClassSweetSpot = false;
-  if (isSweetSpotDistance) {
-    if (preferredClasses.includes(race.raceClass)) isPreferredClassSweetSpot = true;
-  }
-
-  let isSpecialistSprint = false;
-  if (flatCodes.includes(race.code)) {
-    if (dist >= 5.0) {
-      if (dist < 7.0) {
-        if (preferredClasses.includes(race.raceClass)) {
-          if (race.activeRunners < 10) isSpecialistSprint = true;
-        }
-      }
-    }
-  }
-
-  let isSpecialistStaying = false;
-  if (nhCodes.includes(race.code)) {
-    if (dist > 24.0) isSpecialistStaying = true;
-  }
-
-  if (!isSweetSpotDistance) {
-    if (!isSpecialistSprint) {
-      if (!isSpecialistStaying) return Array.of();
-    }
-  }
 
   const tsTop = getTopAdjustedTsQualifiers(race.runners);
   const rprTop = getTopAdjustedRprQualifiers(race.runners);
@@ -545,7 +497,7 @@ async function postToTelegram(channel, htmlMessage) {
     throw new Error(`Missing Telegram Chat ID for channel: ${channel}`);
   }
 
-    const url = `https://telegram.org{token}/sendMessage`;
+      const url = `https://api.telegram.org/bot${token}/sendMessage`;
   const res = await fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
