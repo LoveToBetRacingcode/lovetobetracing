@@ -22,8 +22,11 @@ jobs:
         with:
           node-version: "20"
 
-      - name: Install dependencies
-        run: npm install
+      - name: Install dependencies and Chromium
+        run: |
+          npm install
+          npm install playwright
+          npx playwright install chromium
 
       - name: Run daily-tips function
         env:
@@ -35,6 +38,12 @@ jobs:
         run: |
           node -e '
             import("./netlify/functions/daily-tips.mjs").then(async (m) => {
+              const dryRun = "${{ github.event.inputs.dryRun }}" === "true" ? "true" : "false";
+              const res = await m.handler({ queryStringParameters: { dryRun } });
+              console.log(res.body);
+            });
+          '
+
               const dryRun = "${{ github.event.inputs.dryRun }}" === "true" ? "true" : "false";
               const res = await m.handler({ queryStringParameters: { dryRun } });
               console.log(res.body);
