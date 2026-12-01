@@ -8,29 +8,44 @@ const anthropic = new Anthropic({
 const MIDWEEK_ONLY_MODE = false;
 
 async function fetchTodaysRacecards(dateStr) {
-  const indexUrl = `https://www.racingpost.com/racecards/${dateStr}`;
-  const res = await fetch(indexUrl, {
-    headers: {
-      "User-Agent":
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/128.0.0.0 Safari/537.36",
-    },
-  });
-  const html = await res.text();
-  const $ = cheerio.load(html);
+  const browserHeaders = {
+    "User-Agent":
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    "Accept":
+      "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "en-GB,en;q=0.9",
+    "Cache-Control": "no-cache",
+    "Referer": "https://racingpost.com",
+  };
+
+  const urlsToTry = Array.of(
+    "https://racingpost.comracecards",
+    `https://racingpost.comracecards/${dateStr}`
+  );
 
   const raceLinks = new Set();
-  $('a[href*="/racecards/"]').each((_, el) => {
-    const href = $(el).attr("href");
-    if (href) {
-      if (href.includes(dateStr)) {
-        if (/\/\d+$/.test(href)) {
-          raceLinks.add(`https://www.racingpost.com${href}`);
+  for (const indexUrl of urlsToTry) {
+    try {
+      const res = await fetch(indexUrl, { headers: browserHeaders });
+      console.log(`Index ${indexUrl} -> status ${res.status}`);
+      const html = await res.text();
+      const $ = cheerio.load(html);
 
+      $('a[href*="/racecards/"]').each((_, el) => {
+        const href = $(el).attr("href");
+        if (href && href.includes(dateStr) && /\/\d+$/.test(href)) {
+          const fullUrl = href.startsWith("http")
+            ? href
+            : `https://racingpost.com${href}`;
+          raceLinks.add(fullUrl);
         }
-      }
+      });
+      if (raceLinks.size > 0) break;
+    } catch (err) {
+      console.error(`Index fetch failed for ${indexUrl}:`, err.message);
     }
-  });
-
+  }
+  console.log(`Found ${raceLinks.size} race links for ${dateStr}`);
   const races = Array.of();
   for (const url of raceLinks) {
     try {
