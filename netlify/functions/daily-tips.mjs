@@ -17,10 +17,10 @@ async function fetchTodaysRacecards(dateStr) {
     "Cache-Control": "no-cache",
     "Referer": "https://racingpost.com",
   };
-
+    const baseDomain = "https://www." + "racingpost.com";
   const urlsToTry = Array.of(
-    "https://racingpost.comracecards",
-    `https://racingpost.comracecards/${dateStr}`
+    baseDomain + "/racecards",
+    baseDomain + "/racecards/" + dateStr
   );
 
   const raceLinks = new Set();
@@ -36,7 +36,7 @@ async function fetchTodaysRacecards(dateStr) {
         if (href && href.includes(dateStr) && /\/\d+$/.test(href)) {
           const fullUrl = href.startsWith("http")
             ? href
-            : `https://racingpost.com${href}`;
+            : baseDomain + href;
           raceLinks.add(fullUrl);
         }
       });
@@ -46,6 +46,8 @@ async function fetchTodaysRacecards(dateStr) {
     }
   }
   console.log(`Found ${raceLinks.size} race links for ${dateStr}`);
+
+
   const races = Array.of();
   for (const url of raceLinks) {
     try {
