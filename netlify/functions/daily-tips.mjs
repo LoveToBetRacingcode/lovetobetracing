@@ -13,7 +13,6 @@ async function fetchWithScraperApi(targetUrl) {
     api_key: apiKey,
     url: targetUrl,
     country_code: "uk",
-    render: "true",
   });
   const fetchUrl = apiKey
     ? "https://scraperapi.com?" + params.toString()
@@ -35,7 +34,7 @@ async function fetchWithScraperApi(targetUrl) {
 
 async function fetchTodaysRacecards(dateStr) {
   const baseDomain = "https://www." + "racingpost.com";
-    const directUrl = `${baseDomain}/racecards/394/southwell-aw/2026-12-02/932870/`;
+  const directUrl = `${baseDomain}/racecards/394/southwell-aw/2026-12-02/932870/`;
 
   try {
     const rHtml = await fetchWithScraperApi(directUrl);
@@ -50,6 +49,7 @@ async function fetchTodaysRacecards(dateStr) {
 
   return Array.of();
 }
+
 
 function parseRacePage(html, url) {
   const $ = cheerio.load(html);console.log(`DEBUG ${url} -> title="${$("title").text().trim()}", hasNextData=${Boolean($("#__NEXT_DATA__").html())}, runnerRows=${$('[data-test-selector="RC-cardPage-runnerRow"]').length}`);
