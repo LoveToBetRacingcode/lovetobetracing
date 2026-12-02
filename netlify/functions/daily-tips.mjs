@@ -13,7 +13,6 @@ async function fetchWithScraperApi(targetUrl) {
     api_key: apiKey || "",
     url: targetUrl,
     country_code: "uk",
-    render: "true",
   });
   const fetchUrl = apiKey
     ? "https://scraperapi.com?" + params.toString()
@@ -37,27 +36,22 @@ async function fetchTodaysRacecards(dateStr) {
   const baseDomain = "https://www." + "racingpost.com";
 
   try {
-    const html = await fetchWithScraperApi(baseDomain + "/racecards");
+    const html = await fetchWithScraperApi(baseDomain + "/racecards/tomorrow");
+    console.log("HTML_HEAD:", html.slice(0, 600).replace(/\s+/g, " "));
     const $ = cheerio.load(html);
-    const allCardLinks = new Set();
+    const links = [];
     $('a[href*="/racecards/"]').each((_, el) => {
-      const href = $(el).attr("href");
-      if (href) allCardLinks.add(href);
+      const h = $(el).attr("href");
+      if (h && /\/\d+\/?$/.test(h)) links.push(h);
     });
-    const linksArr = Array.from(allCardLinks);
-    console.log("ALL_LINKS_COUNT:", linksArr.length, linksArr.slice(0, 15));
+    console.log("TOMORROW_LINKS:", links.length, links.slice(0, 10));
 
-    const raceLink = linksArr.find((h) => /\/racecards\/\d+\/[^/]+\/\d{4}-\d{2}-\d{2}\/\d+/.test(h));
-    console.log("PICKED_RACE:", raceLink);
-
-    if (raceLink) {
-      const fullUrl = raceLink.startsWith("http") ? raceLink : baseDomain + raceLink;
+    if (links.length > 0) {
+      const fullUrl = links[0].startsWith("http") ? links[0] : baseDomain + links[0];
       const rHtml = await fetchWithScraperApi(fullUrl);
       const $r = cheerio.load(rHtml);
       const rpp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
-      const st = rpp.initialState || {};
-      console.log("RACE_STATE_KEYS:", Object.keys(st));
-      console.log("RACE_STATE_DATA:", JSON.stringify(st).slice(0, 3500));
+      console.log("RACE_STATE:", JSON.stringify(rpp.initialState || {}).slice(0, 3500));
     }
   } catch (err) {
     console.error("Fetch failed:", err.message);
@@ -65,6 +59,7 @@ async function fetchTodaysRacecards(dateStr) {
 
   return Array.of();
 }
+
 
 function parseRacePage(html, url) {
   const $ = cheerio.load(html);console.log(`DEBUG ${url} -> title="${$("title").text().trim()}", hasNextData=${Boolean($("#__NEXT_DATA__").html())}, runnerRows=${$('[data-test-selector="RC-cardPage-runnerRow"]').length}`);
