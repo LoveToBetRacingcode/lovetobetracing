@@ -35,36 +35,22 @@ async function fetchWithScraperApi(targetUrl) {
 
 async function fetchTodaysRacecards(dateStr) {
   const baseDomain = "https://www." + "racingpost.com";
-  const indexUrl = baseDomain + "/racecards";
+  const directUrl = `${baseDomain}/racecards/107/newcastle-aw/2026-12-02/932875`;
 
   try {
-    const html = await fetchWithScraperApi(indexUrl);
-    const $ = cheerio.load(html);
-    const raceLinks = new Set();
-    $('a[href*="/racecards/"]').each((_, el) => {
-      const href = $(el).attr("href");
-      if (href && /\/racecards\/\d+\/[^/]+\/\d{4}-\d{2}-\d{2}\/\d+/.test(href)) {
-        const fullUrl = href.startsWith("http") ? href : baseDomain + href;
-        raceLinks.add(fullUrl);
-      }
-    });
-    console.log("FOUND_RACES:", raceLinks.size);
-
-    const firstUrl = Array.from(raceLinks)[0];
-    if (firstUrl) {
-      const rHtml = await fetchWithScraperApi(firstUrl);
-      const $r = cheerio.load(rHtml);
-      const rpp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
-      const st = rpp.initialState || {};
-      console.log("MEETINGS_RACES:", JSON.stringify({ meetings: st.meetings, races: st.races }).slice(0, 2000));
-      console.log("RACE_PAGE:", JSON.stringify(st.racePage || st.raceCards || {}).slice(0, 3500));
-    }
+    const rHtml = await fetchWithScraperApi(directUrl);
+    const $r = cheerio.load(rHtml);
+    const rpp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
+    const st = rpp.initialState || {};
+    console.log("MEETINGS_RACES:", JSON.stringify({ meetings: st.meetings, races: st.races }).slice(0, 2000));
+    console.log("RACE_PAGE:", JSON.stringify(st.racePage || st.raceCards || {}).slice(0, 3500));
   } catch (err) {
     console.error("Fetch failed:", err.message);
   }
 
   return Array.of();
 }
+
 function parseRacePage(html, url) {
   const $ = cheerio.load(html);console.log(`DEBUG ${url} -> title="${$("title").text().trim()}", hasNextData=${Boolean($("#__NEXT_DATA__").html())}, runnerRows=${$('[data-test-selector="RC-cardPage-runnerRow"]').length}`);
 
