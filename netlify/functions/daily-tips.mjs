@@ -13,6 +13,7 @@ async function fetchWithScraperApi(targetUrl) {
     api_key: apiKey || "",
     url: targetUrl,
     country_code: "uk",
+    render: "true",
   });
   const fetchUrl = apiKey
     ? "https://scraperapi.com?" + params.toString()
@@ -34,30 +35,37 @@ async function fetchWithScraperApi(targetUrl) {
 
 async function fetchTodaysRacecards(dateStr) {
   const baseDomain = "https://www." + "racingpost.com";
+  const tomorrow = new Date(Date.now() + 86400000).toISOString().split("T")[0];
 
   try {
-    const html = await fetchWithScraperApi(baseDomain + "/racecards/tomorrow");
-    console.log("HTML_HEAD:", html.slice(0, 600).replace(/\s+/g, " "));
+    const html = await fetchWithScraperApi(`${baseDomain}/racecards/${tomorrow}`);
     const $ = cheerio.load(html);
-    const links = [];
-    $('a[href*="/racecards/"]').each((_, el) => {
-      const h = $(el).attr("href");
-      if (h && /\/\d+\/?$/.test(h)) links.push(h);
-    });
-    console.log("TOMORROW_LINKS:", links.length, links.slice(0, 10));
+    const links = Array.from(
+      new Set(
+        $('a[href*="/racecards/"]')
+          .map((_, el) => $(el).attr("href"))
+          .get()
+          .filter((h) => h && h.includes(tomorrow) && /\/\d+\/?$/.test(h))
+      )
+    );
+    console.log("TOMORROW_LINKS:", links.length, links.slice(0, 5));
 
     if (links.length > 0) {
       const fullUrl = links[0].startsWith("http") ? links[0] : baseDomain + links[0];
       const rHtml = await fetchWithScraperApi(fullUrl);
       const $r = cheerio.load(rHtml);
       const rpp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
-      console.log("RACE_STATE:", JSON.stringify(rpp.initialState || {}).slice(0, 3500));
+      const st = rpp.initialState || {};
+      console.log("RACE_STATE_KEYS:", Object.keys(st));
+      console.log("RACE_STATE_JSON:", JSON.stringify(st).slice(0, 4000));
     }
   } catch (err) {
     console.error("Fetch failed:", err.message);
   }
 
   return Array.of();
+}
+
 }
 
 
