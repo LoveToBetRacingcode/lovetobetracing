@@ -66,11 +66,6 @@ async function fetchTodaysRacecards(dateStr) {
   return Array.of();
 }
 
-}
-
-
-
-
 function parseRacePage(html, url) {
   const $ = cheerio.load(html);console.log(`DEBUG ${url} -> title="${$("title").text().trim()}", hasNextData=${Boolean($("#__NEXT_DATA__").html())}, runnerRows=${$('[data-test-selector="RC-cardPage-runnerRow"]').length}`);
 
