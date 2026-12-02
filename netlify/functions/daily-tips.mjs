@@ -10,7 +10,7 @@ const MIDWEEK_ONLY_MODE = false;
 async function fetchWithScraperApi(targetUrl) {
   const apiKey = process.env.SCRAPER_API_KEY;
   const fetchUrl = apiKey
-     ? `https://api.scraperapi.com/?api_key=${apiKey}&url=${encodeURIComponent(targetUrl)}&country_code=uk&render=true`
+         ? `https://scraperapi.com{apiKey}&url=${encodeURIComponent(targetUrl)}&country_code=uk``
     : targetUrl;
 
   const res = await fetch(fetchUrl, {
@@ -56,7 +56,7 @@ async function fetchTodaysRacecards(dateStr) {
       const rHtml = await fetchWithScraperApi(url);
       const $r = cheerio.load(rHtml);
       const pp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
-      console.log("KEYS:", Object.keys(pp), JSON.stringify(pp).slice(0, 1200));
+            console.log("STATE:", Object.keys(pp.initialState || {}), JSON.stringify(pp.initialState || {}).slice(0, 2500));
     } catch (err) {
       console.error(`Failed fetching ${url}:`, err.message);
     }
