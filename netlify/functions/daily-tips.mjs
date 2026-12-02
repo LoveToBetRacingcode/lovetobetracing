@@ -70,13 +70,6 @@ async function fetchTodaysRacecards(dateStr) {
   return races;
 }
 
-  } finally {
-    await browser.close();
-  }
-
-  return races;
-}
-
 function parseRacePage(html, url) {
   const $ = cheerio.load(html);
 
