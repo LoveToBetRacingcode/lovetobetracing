@@ -35,7 +35,7 @@ async function fetchWithScraperApi(targetUrl) {
 
 async function fetchTodaysRacecards(dateStr) {
   const baseDomain = "https://www." + "racingpost.com";
-  const directUrl = `${baseDomain}/racecards/107/newcastle-aw/2026-12-02/932875`;
+    const directUrl = `${baseDomain}/racecards/394/southwell-aw/2026-12-02/932870/`;
 
   try {
     const rHtml = await fetchWithScraperApi(directUrl);
