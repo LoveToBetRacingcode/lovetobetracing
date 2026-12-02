@@ -8,15 +8,15 @@ const anthropic = new Anthropic({
 const MIDWEEK_ONLY_MODE = false;
 
 async function fetchWithScraperApi(targetUrl) {
-  const apiKey = process.env.SCRAPER_API_KEY;
+  const apiKey = (process.env.SCRAPER_API_KEY || "").trim();
   const params = new URLSearchParams({
-    api_key: apiKey || "",
+    api_key: apiKey,
     url: targetUrl,
     country_code: "uk",
     render: "true",
   });
   const fetchUrl = apiKey
-    ? "https://scraperapi.com?" + params.toString()
+    ? "https://api.scraperapi.com/?" + params.toString()
     : targetUrl;
 
   const res = await fetch(fetchUrl, {
@@ -35,28 +35,36 @@ async function fetchWithScraperApi(targetUrl) {
 
 async function fetchTodaysRacecards(dateStr) {
   const baseDomain = "https://www." + "racingpost.com";
+  const indexUrl = baseDomain + "/racecards";
 
   try {
-    const html = await fetchWithScraperApi(baseDomain + "/racecards");
+    const html = await fetchWithScraperApi(indexUrl);
     const $ = cheerio.load(html);
-    const allHrefs = $('a').map((_, el) => $(el).attr("href")).get().filter(Boolean);
-    console.log("SAMPLE_HREFS:", allHrefs.slice(0, 25));
+    const raceLinks = new Set();
+    $('a[href*="/racecards/"]').each((_, el) => {
+      const href = $(el).attr("href");
+      if (href && /\/racecards\/\d+\/[^/]+\/\d{4}-\d{2}-\d{2}\/\d+/.test(href)) {
+        const fullUrl = href.startsWith("http") ? href : baseDomain + href;
+        raceLinks.add(fullUrl);
+      }
+    });
+    console.log("FOUND_RACES:", raceLinks.size);
 
-    const testUrl = baseDomain + "/racecards/107/newcastle-aw/2026-12-02/932875";
-    const rHtml = await fetchWithScraperApi(testUrl);
-    const $r = cheerio.load(rHtml);
-    const rpp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
-    const st = rpp.initialState || {};
-    console.log("RACE_STATE_KEYS:", Object.keys(st));
-    console.log("RACE_STATE_JSON:", JSON.stringify(st).slice(0, 3500));
+    const firstUrl = Array.from(raceLinks)[0];
+    if (firstUrl) {
+      const rHtml = await fetchWithScraperApi(firstUrl);
+      const $r = cheerio.load(rHtml);
+      const rpp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
+      const st = rpp.initialState || {};
+      console.log("RACE_STATE_KEYS:", Object.keys(st));
+      console.log("RACE_STATE_JSON:", JSON.stringify(st).slice(0, 3500));
+    }
   } catch (err) {
     console.error("Fetch failed:", err.message);
   }
 
   return Array.of();
 }
-
-
 
 
 function parseRacePage(html, url) {
