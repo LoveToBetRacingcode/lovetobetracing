@@ -42,22 +42,30 @@ async function fetchTodaysRacecards(dateStr) {
     const allCardLinks = new Set();
     $('a[href*="/racecards/"]').each((_, el) => {
       const href = $(el).attr("href");
-      if (href && href.includes(dateStr)) allCardLinks.add(href);
+      if (href) allCardLinks.add(href);
     });
-    console.log("ALL_DATE_LINKS:", Array.from(allCardLinks));
+    const linksArr = Array.from(allCardLinks);
+    console.log("ALL_LINKS_COUNT:", linksArr.length, linksArr.slice(0, 15));
 
-    const testRaceUrl = `${baseDomain}/racecards/394/southwell-aw/${dateStr}/932870/`;
-    const rHtml = await fetchWithScraperApi(testRaceUrl);
-    const $r = cheerio.load(rHtml);
-    const rpp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
-    const st = rpp.initialState || {};
-    console.log("RACE_STATE_KEYS:", Object.keys(st));
-    console.log("RACE_STATE_DATA:", JSON.stringify(st).slice(0, 3500));
+    const raceLink = linksArr.find((h) => /\/racecards\/\d+\/[^/]+\/\d{4}-\d{2}-\d{2}\/\d+/.test(h));
+    console.log("PICKED_RACE:", raceLink);
+
+    if (raceLink) {
+      const fullUrl = raceLink.startsWith("http") ? raceLink : baseDomain + raceLink;
+      const rHtml = await fetchWithScraperApi(fullUrl);
+      const $r = cheerio.load(rHtml);
+      const rpp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
+      const st = rpp.initialState || {};
+      console.log("RACE_STATE_KEYS:", Object.keys(st));
+      console.log("RACE_STATE_DATA:", JSON.stringify(st).slice(0, 3500));
+    }
   } catch (err) {
     console.error("Fetch failed:", err.message);
   }
 
   return Array.of();
+}
+
 }
 
 
