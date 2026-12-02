@@ -35,37 +35,37 @@ async function fetchWithScraperApi(targetUrl) {
 
 async function fetchTodaysRacecards(dateStr) {
   const baseDomain = "https://www." + "racingpost.com";
-  const indexUrl = `${baseDomain}/racecards/${dateStr}`;
-
-  const raceLinks = new Set();
-  const races = Array.of();
+  const indexUrl = baseDomain + "/racecards";
 
   try {
     const html = await fetchWithScraperApi(indexUrl);
-    console.log(`Index ${indexUrl} -> fetched successfully`);
+    console.log("Index fetched, length:", html.length);
     const $ = cheerio.load(html);
+    const pp = JSON.parse($("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
+    console.log("INDEX_STATE:", Object.keys(pp.initialState || {}), JSON.stringify(pp.initialState || {}).slice(0, 2500));
 
+    let firstUrl = null;
     $('a[href*="/racecards/"]').each((_, el) => {
       const href = $(el).attr("href");
-      if (href && href.includes(dateStr) && /\/\d+$/.test(href)) {
-        const fullUrl = href.startsWith("http") ? href : baseDomain + href;
-        raceLinks.add(fullUrl);
+      if (!firstUrl && href && href.includes(dateStr) && /\/\d+\/?$/.test(href)) {
+        firstUrl = href.startsWith("http") ? href : baseDomain + href;
       }
     });
-  } catch (err) {
-    console.error(`Index fetch failed for ${indexUrl}:`, err.message);
-  }
-  console.log(`Found ${raceLinks.size} race links for ${dateStr}`);
+    console.log("FIRST_RACE_URL:", firstUrl);
 
-    for (const url of Array.from(raceLinks).slice(0, 1)) {
-    try {
-      const rHtml = await fetchWithScraperApi(url);
+    if (firstUrl) {
+      const rHtml = await fetchWithScraperApi(firstUrl);
       const $r = cheerio.load(rHtml);
-      const pp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
-            console.log("STATE:", Object.keys(pp.initialState || {}), JSON.stringify(pp.initialState || {}).slice(0, 2500));
-    } catch (err) {
-      console.error(`Failed fetching ${url}:`, err.message);
+      const rpp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
+      console.log("RACE_STATE:", Object.keys(rpp.initialState || {}), JSON.stringify(rpp.initialState || {}).slice(0, 2500));
     }
+  } catch (err) {
+    console.error("Fetch failed:", err.message);
+  }
+
+  return Array.of();
+}
+
   }
 
   return races;
