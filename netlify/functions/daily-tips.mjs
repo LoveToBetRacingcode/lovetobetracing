@@ -58,12 +58,6 @@ async function fetchTodaysRacecards(dateStr) {
   return Array.of();
 }
 
-  } catch (err) {
-    console.error("Fetch failed:", err.message);
-  }
-
-  return Array.of();
-}
 
 
 function parseRacePage(html, url) {
