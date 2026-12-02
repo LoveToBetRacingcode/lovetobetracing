@@ -51,11 +51,12 @@ async function fetchTodaysRacecards(dateStr) {
   }
   console.log(`Found ${raceLinks.size} race links for ${dateStr}`);
 
-  for (const url of raceLinks) {
+    for (const url of Array.from(raceLinks).slice(0, 1)) {
     try {
       const rHtml = await fetchWithScraperApi(url);
-      const parsed = parseRacePage(rHtml, url);
-      if (parsed) races.push(parsed);
+      const $r = cheerio.load(rHtml);
+      const pp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
+      console.log("KEYS:", Object.keys(pp), JSON.stringify(pp).slice(0, 1200));
     } catch (err) {
       console.error(`Failed fetching ${url}:`, err.message);
     }
