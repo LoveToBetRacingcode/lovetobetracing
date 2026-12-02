@@ -35,29 +35,31 @@ async function fetchWithScraperApi(targetUrl) {
 
 async function fetchTodaysRacecards(dateStr) {
   const baseDomain = "https://www." + "racingpost.com";
-  const indexUrl = baseDomain + "/racecards";
 
   try {
-    const html = await fetchWithScraperApi(indexUrl);
-    const regex = new RegExp(`/racecards/\\d+/[a-z0-9-]+/${dateStr}/\\d+`, "gi");
-    const matches = Array.from(new Set(html.match(regex) || []));
-    console.log(`Found ${matches.length} total race URLs:`, matches.slice(0, 5));
+    const html = await fetchWithScraperApi(baseDomain + "/racecards");
+    const $ = cheerio.load(html);
+    const allCardLinks = new Set();
+    $('a[href*="/racecards/"]').each((_, el) => {
+      const href = $(el).attr("href");
+      if (href && href.includes(dateStr)) allCardLinks.add(href);
+    });
+    console.log("ALL_DATE_LINKS:", Array.from(allCardLinks));
 
-    if (matches.length > 0) {
-      const firstUrl = baseDomain + matches[0];
-      const rHtml = await fetchWithScraperApi(firstUrl);
-      const $r = cheerio.load(rHtml);
-      const rpp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
-      const st = rpp.initialState || {};
-      console.log("RACE_STATE_KEYS:", Object.keys(st));
-      console.log("RACE_STATE_SAMPLE:", JSON.stringify(st).slice(0, 3000));
-    }
+    const testRaceUrl = `${baseDomain}/racecards/394/southwell-aw/${dateStr}/932870/`;
+    const rHtml = await fetchWithScraperApi(testRaceUrl);
+    const $r = cheerio.load(rHtml);
+    const rpp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
+    const st = rpp.initialState || {};
+    console.log("RACE_STATE_KEYS:", Object.keys(st));
+    console.log("RACE_STATE_DATA:", JSON.stringify(st).slice(0, 3500));
   } catch (err) {
     console.error("Fetch failed:", err.message);
   }
 
   return Array.of();
 }
+
 
 
 
