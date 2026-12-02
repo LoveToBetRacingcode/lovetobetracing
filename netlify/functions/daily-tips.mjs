@@ -10,8 +10,8 @@ const MIDWEEK_ONLY_MODE = false;
 async function fetchWithScraperApi(targetUrl) {
   const apiKey = process.env.SCRAPER_API_KEY;
   const fetchUrl = apiKey
-  ? `https://api.scraperapi.com/?api_key=${apiKey}&url=${encodeURIComponent(targetUrl)}&country_code=uk`
-  : targetUrl;
+    ? `https://scraperapi.com{apiKey}&url=${encodeURIComponent(targetUrl)}&country_code=uk&render=true`
+    : targetUrl;
 
   const res = await fetch(fetchUrl, {
     headers: {
@@ -29,31 +29,25 @@ async function fetchWithScraperApi(targetUrl) {
 
 async function fetchTodaysRacecards(dateStr) {
   const baseDomain = "https://www." + "racingpost.com";
-  const urlsToTry = Array.of(
-    baseDomain + "/racecards",
-    baseDomain + "/racecards/" + dateStr
-  );
+  const indexUrl = `${baseDomain}/racecards/${dateStr}`;
 
   const raceLinks = new Set();
   const races = Array.of();
 
-  for (const indexUrl of urlsToTry) {
-    try {
-      const html = await fetchWithScraperApi(indexUrl);
-      console.log(`Index ${indexUrl} -> fetched successfully`);
-      const $ = cheerio.load(html);
+  try {
+    const html = await fetchWithScraperApi(indexUrl);
+    console.log(`Index ${indexUrl} -> fetched successfully`);
+    const $ = cheerio.load(html);
 
-      $('a[href*="/racecards/"]').each((_, el) => {
-        const href = $(el).attr("href");
-        if (href && href.includes(dateStr) && /\/\d+$/.test(href)) {
-          const fullUrl = href.startsWith("http") ? href : baseDomain + href;
-          raceLinks.add(fullUrl);
-        }
-      });
-      if (raceLinks.size > 0) break;
-    } catch (err) {
-      console.error(`Index fetch failed for ${indexUrl}:`, err.message);
-    }
+    $('a[href*="/racecards/"]').each((_, el) => {
+      const href = $(el).attr("href");
+      if (href && href.includes(dateStr) && /\/\d+$/.test(href)) {
+        const fullUrl = href.startsWith("http") ? href : baseDomain + href;
+        raceLinks.add(fullUrl);
+      }
+    });
+  } catch (err) {
+    console.error(`Index fetch failed for ${indexUrl}:`, err.message);
   }
   console.log(`Found ${raceLinks.size} race links for ${dateStr}`);
 
@@ -69,6 +63,7 @@ async function fetchTodaysRacecards(dateStr) {
 
   return races;
 }
+
 
 function parseRacePage(html, url) {
   const $ = cheerio.load(html);
