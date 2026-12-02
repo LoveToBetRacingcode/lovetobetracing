@@ -66,7 +66,6 @@ async function fetchTodaysRacecards(dateStr) {
   return Array.of();
 }
 
-  }
 
   return races;
 }
