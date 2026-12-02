@@ -13,6 +13,7 @@ async function fetchWithScraperApi(targetUrl) {
     api_key: apiKey || "",
     url: targetUrl,
     country_code: "uk",
+    render: "true",
   });
   const fetchUrl = apiKey
     ? "https://scraperapi.com?" + params.toString()
