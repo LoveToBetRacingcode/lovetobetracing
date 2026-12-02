@@ -34,22 +34,36 @@ async function fetchWithScraperApi(targetUrl) {
 
 async function fetchTodaysRacecards(dateStr) {
   const baseDomain = "https://www." + "racingpost.com";
-  const directUrl = `${baseDomain}/racecards/394/southwell-aw/2026-12-02/932870/`;
+  const tomorrow = "2026-12-03";
 
   try {
-    const rHtml = await fetchWithScraperApi(directUrl);
-    const $r = cheerio.load(rHtml);
-    const rpp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
-    const st = rpp.initialState || {};
-    console.log("MEETINGS_RACES:", JSON.stringify({ meetings: st.meetings, races: st.races }).slice(0, 2000));
-    console.log("RACE_PAGE:", JSON.stringify(st.racePage || st.raceCards || {}).slice(0, 3500));
+    const html = await fetchWithScraperApi(`${baseDomain}/racecards/${tomorrow}`);
+    const $ = cheerio.load(html);
+    const links = Array.from(
+      new Set(
+        $('a[href*="/racecards/"]')
+          .map((_, el) => $(el).attr("href"))
+          .get()
+          .filter((h) => h && h.includes(tomorrow) && /\/\d+\/?$/.test(h))
+      )
+    );
+    console.log("TOMORROW_LINKS:", links.length, links.slice(0, 5));
+
+    if (links.length > 0) {
+      const fullUrl = links[0].startsWith("http") ? links[0] : baseDomain + links[0];
+      const rHtml = await fetchWithScraperApi(fullUrl);
+      const $r = cheerio.load(rHtml);
+      const rpp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
+      const st = rpp.initialState || {};
+      console.log("MEETINGS_RACES:", JSON.stringify({ meetings: st.meetings, races: st.races }).slice(0, 2000));
+      console.log("RACE_PAGE:", JSON.stringify(st.racePage || st.raceCards || {}).slice(0, 3500));
+    }
   } catch (err) {
     console.error("Fetch failed:", err.message);
   }
 
   return Array.of();
 }
-
 
 function parseRacePage(html, url) {
   const $ = cheerio.load(html);console.log(`DEBUG ${url} -> title="${$("title").text().trim()}", hasNextData=${Boolean($("#__NEXT_DATA__").html())}, runnerRows=${$('[data-test-selector="RC-cardPage-runnerRow"]').length}`);
