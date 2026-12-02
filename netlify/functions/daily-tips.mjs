@@ -16,7 +16,7 @@ async function fetchWithScraperApi(targetUrl) {
     render: "true",
   });
   const fetchUrl = apiKey
-    ? "https://api.scraperapi.com/?" + params.toString()
+    ? "https://scraperapi.com?" + params.toString()
     : targetUrl;
 
   const res = await fetch(fetchUrl, {
@@ -45,10 +45,10 @@ async function fetchTodaysRacecards(dateStr) {
       const href = $(el).attr("href");
       if (href && /\/racecards\/\d+\/[^/]+\/\d{4}-\d{2}-\d{2}\/\d+/.test(href)) {
         const fullUrl = href.startsWith("http") ? href : baseDomain + href;
-           const rpp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
-   const st = rpp.initialState || {};
-   console.log("MEETINGS_RACES:", JSON.stringify({ meetings: st.meetings, races: st.races }).slice(0, 2000));
-   console.log("RACE_PAGE:", JSON.stringify(st.racePage || st.raceCards || {}).slice(0, 3500));
+        raceLinks.add(fullUrl);
+      }
+    });
+    console.log("FOUND_RACES:", raceLinks.size);
 
     const firstUrl = Array.from(raceLinks)[0];
     if (firstUrl) {
@@ -65,19 +65,6 @@ async function fetchTodaysRacecards(dateStr) {
 
   return Array.of();
 }
-
-      const st = rpp.initialState || {};
-      console.log("RACE_STATE_KEYS:", Object.keys(st));
-      console.log("RACE_STATE_JSON:", JSON.stringify(st).slice(0, 3500));
-    }
-  } catch (err) {
-    console.error("Fetch failed:", err.message);
-  }
-
-  return Array.of();
-}
-
-
 function parseRacePage(html, url) {
   const $ = cheerio.load(html);console.log(`DEBUG ${url} -> title="${$("title").text().trim()}", hasNextData=${Boolean($("#__NEXT_DATA__").html())}, runnerRows=${$('[data-test-selector="RC-cardPage-runnerRow"]').length}`);
 
