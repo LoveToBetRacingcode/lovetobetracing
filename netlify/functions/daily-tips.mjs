@@ -45,10 +45,10 @@ async function fetchTodaysRacecards(dateStr) {
       const href = $(el).attr("href");
       if (href && /\/racecards\/\d+\/[^/]+\/\d{4}-\d{2}-\d{2}\/\d+/.test(href)) {
         const fullUrl = href.startsWith("http") ? href : baseDomain + href;
-        raceLinks.add(fullUrl);
-      }
-    });
-    console.log("FOUND_RACES:", raceLinks.size);
+           const rpp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
+   const st = rpp.initialState || {};
+   console.log("MEETINGS_RACES:", JSON.stringify({ meetings: st.meetings, races: st.races }).slice(0, 2000));
+   console.log("RACE_PAGE:", JSON.stringify(st.racePage || st.raceCards || {}).slice(0, 3500));
 
     const firstUrl = Array.from(raceLinks)[0];
     if (firstUrl) {
