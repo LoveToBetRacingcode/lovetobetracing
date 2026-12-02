@@ -1,12 +1,31 @@
 import Anthropic from "@anthropic-ai/sdk";
 import * as cheerio from "cheerio";
-import { chromium } from "playwright";
 
 const anthropic = new Anthropic({
   apiKey: process.env.ANTHROPIC_API_KEY,
 });
 
 const MIDWEEK_ONLY_MODE = false;
+
+async function fetchWithScraperApi(targetUrl) {
+  const apiKey = process.env.SCRAPER_API_KEY;
+  const fetchUrl = apiKey
+    ? `https://scraperapi.com{apiKey}&url=${encodeURIComponent(targetUrl)}&country_code=uk`
+    : targetUrl;
+
+  const res = await fetch(fetchUrl, {
+    headers: {
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+      "Accept-Language": "en-GB,en;q=0.9",
+    },
+  });
+
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} for ${targetUrl}`);
+  }
+  return await res.text();
+}
 
 async function fetchTodaysRacecards(dateStr) {
   const baseDomain = "https://www." + "racingpost.com";
@@ -15,51 +34,42 @@ async function fetchTodaysRacecards(dateStr) {
     baseDomain + "/racecards/" + dateStr
   );
 
-  const browser = await chromium.launch({ headless: true });
-  const context = await browser.newContext({
-    userAgent:
-      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-    locale: "en-GB",
-  });
-  const page = await context.newPage();
-
   const raceLinks = new Set();
   const races = Array.of();
 
-  try {
-    for (const indexUrl of urlsToTry) {
-      try {
-        const res = await page.goto(indexUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
-        console.log(`Index ${indexUrl} -> status ${res ? res.status() : "unknown"}`);
-        await page.waitForTimeout(2500);
-        const html = await page.content();
-        const $ = cheerio.load(html);
+  for (const indexUrl of urlsToTry) {
+    try {
+      const html = await fetchWithScraperApi(indexUrl);
+      console.log(`Index ${indexUrl} -> fetched successfully`);
+      const $ = cheerio.load(html);
 
-        $('a[href*="/racecards/"]').each((_, el) => {
-          const href = $(el).attr("href");
-          if (href && href.includes(dateStr) && /\/\d+$/.test(href)) {
-            const fullUrl = href.startsWith("http") ? href : baseDomain + href;
-            raceLinks.add(fullUrl);
-          }
-        });
-        if (raceLinks.size > 0) break;
-      } catch (err) {
-        console.error(`Index fetch failed for ${indexUrl}:`, err.message);
-      }
+      $('a[href*="/racecards/"]').each((_, el) => {
+        const href = $(el).attr("href");
+        if (href && href.includes(dateStr) && /\/\d+$/.test(href)) {
+          const fullUrl = href.startsWith("http") ? href : baseDomain + href;
+          raceLinks.add(fullUrl);
+        }
+      });
+      if (raceLinks.size > 0) break;
+    } catch (err) {
+      console.error(`Index fetch failed for ${indexUrl}:`, err.message);
     }
-    console.log(`Found ${raceLinks.size} race links for ${dateStr}`);
+  }
+  console.log(`Found ${raceLinks.size} race links for ${dateStr}`);
 
-    for (const url of raceLinks) {
-      try {
-        await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30000 });
-        await page.waitForTimeout(2000);
-        const rHtml = await page.content();
-        const parsed = parseRacePage(rHtml, url);
-        if (parsed) races.push(parsed);
-      } catch (err) {
-        console.error(`Failed fetching ${url}:`, err.message);
-      }
+  for (const url of raceLinks) {
+    try {
+      const rHtml = await fetchWithScraperApi(url);
+      const parsed = parseRacePage(rHtml, url);
+      if (parsed) races.push(parsed);
+    } catch (err) {
+      console.error(`Failed fetching ${url}:`, err.message);
     }
+  }
+
+  return races;
+}
+
   } finally {
     await browser.close();
   }
@@ -713,3 +723,14 @@ export const handler = async (event) => {
     ),
   };
 };
+if (process.env.GITHUB_ACTIONS === "true") {
+  handler()
+    .then((res) => {
+      console.log(res.body);
+      process.exit(0);
+    })
+    .catch((err) => {
+      console.error("Daily tips execution failed:", err);
+      process.exit(1);
+    });
+}
