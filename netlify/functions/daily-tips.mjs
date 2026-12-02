@@ -39,25 +39,18 @@ async function fetchTodaysRacecards(dateStr) {
 
   try {
     const html = await fetchWithScraperApi(indexUrl);
-    console.log("Index fetched, length:", html.length);
-    const $ = cheerio.load(html);
-    const pp = JSON.parse($("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
-    console.log("INDEX_STATE:", Object.keys(pp.initialState || {}), JSON.stringify(pp.initialState || {}).slice(0, 2500));
+    const regex = new RegExp(`/racecards/\\d+/[a-z0-9-]+/${dateStr}/\\d+`, "gi");
+    const matches = Array.from(new Set(html.match(regex) || []));
+    console.log(`Found ${matches.length} total race URLs:`, matches.slice(0, 5));
 
-    let firstUrl = null;
-    $('a[href*="/racecards/"]').each((_, el) => {
-      const href = $(el).attr("href");
-      if (!firstUrl && href && href.includes(dateStr) && /\/\d+\/?$/.test(href)) {
-        firstUrl = href.startsWith("http") ? href : baseDomain + href;
-      }
-    });
-    console.log("FIRST_RACE_URL:", firstUrl);
-
-    if (firstUrl) {
+    if (matches.length > 0) {
+      const firstUrl = baseDomain + matches[0];
       const rHtml = await fetchWithScraperApi(firstUrl);
       const $r = cheerio.load(rHtml);
       const rpp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
-      console.log("RACE_STATE:", Object.keys(rpp.initialState || {}), JSON.stringify(rpp.initialState || {}).slice(0, 2500));
+      const st = rpp.initialState || {};
+      console.log("RACE_STATE_KEYS:", Object.keys(st));
+      console.log("RACE_STATE_SAMPLE:", JSON.stringify(st).slice(0, 3000));
     }
   } catch (err) {
     console.error("Fetch failed:", err.message);
