@@ -10,7 +10,7 @@ const MIDWEEK_ONLY_MODE = false;
 async function fetchWithScraperApi(targetUrl) {
   const apiKey = process.env.SCRAPER_API_KEY;
   const fetchUrl = apiKey
-         ? `https://scraperapi.com{apiKey}&url=${encodeURIComponent(targetUrl)}&country_code=uk``
+             ? `https://scraperapi.com{apiKey}&url=${encodeURIComponent(targetUrl)}&country_code=uk`
     : targetUrl;
 
   const res = await fetch(fetchUrl, {
