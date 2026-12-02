@@ -30,6 +30,7 @@ jobs:
 
       - name: Run daily-tips function
         env:
+          SCRAPER_API_KEY: ${{ secrets.SCRAPER_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_VIP_CHAT_ID: ${{ secrets.TELEGRAM_VIP_CHAT_ID }}
