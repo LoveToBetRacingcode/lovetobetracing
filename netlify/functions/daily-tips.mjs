@@ -1,5 +1,12 @@
-const MIDWEEK_ONLY_MODE = String(process.env.MIDWEEK_ONLY_MODE || "false").toLowerCase() === "true";
+import Anthropic from "@anthropic-ai/sdk";
 import * as cheerio from "cheerio";
+
+const anthropic = new Anthropic({
+  apiKey: process.env.ANTHROPIC_API_KEY,
+});
+
+const MIDWEEK_ONLY_MODE =
+  String(process.env.MIDWEEK_ONLY_MODE || "false").toLowerCase() === "true";
 
 async function fetchWithScraperApi(targetUrl) {
   const apiKey = (process.env.SCRAPER_API_KEY || "").trim();
@@ -45,17 +52,29 @@ async function fetchTodaysRacecards(dateStr) {
   const indexHtml = await fetchWithScraperApi(indexUrl);
   const $ = cheerio.load(indexHtml);
 
-  const raceLinks = Array.from(
-    new Set(
-      $('a[href*="/racecards/"]')
-        .map((_, el) => $(el).attr("href"))
-        .get()
-        .filter((h) => h && h.includes(targetDate) && /\/\d+\/?$/.test(h))
-        .map((h) => (h.startsWith("http") ? h : baseDomain + h))
-    )
-  );
+  const linkSet = new Set();
+  $('a[href*="/racecards/"]').each((_, el) => {
+    const href = $(el).attr("href");
+    if (href && href.includes(targetDate) && /\/\d+\/?$/.test(href)) {
+      linkSet.add(href.startsWith("http") ? href : baseDomain + href);
+    }
+  });
 
-  console.log(`Found ${raceLinks.length} racecard URLs for ${targetDate}`);
+  // Also grab any collapsed UK/Irish race URLs embedded in HTML/scripts
+  const urlMatches =
+    indexHtml.match(
+      new RegExp(`/racecards/\\d+/[a-z0-9-]+/${targetDate}/\\d+`, "gi")
+    ) || [];
+  for (const m of urlMatches) {
+    linkSet.add(baseDomain + m);
+  }
+
+  // Keep all UK, Irish, Scottish & Welsh tracks; skip international/virtual cards
+  const foreignTag =
+    /\/(happy-valley|sha-tin|deauville|chantilly|longchamp|meydan|turffontein|kenilworth|flemington|randwick|del-mar|gulfstream|virtual)/i;
+  const raceLinks = Array.from(linkSet).filter((u) => !foreignTag.test(u));
+
+  console.log(`Found ${raceLinks.length} UK/IRE racecard URLs for ${targetDate}`);
 
   const races = [];
   for (const url of raceLinks) {
@@ -105,10 +124,7 @@ function parseRacePage(html, url) {
     {};
 
   const raceMeta =
-    (raceId && racesMap[raceId]) ||
-    cardData.race ||
-    racePageObj.race ||
-    {};
+    (raceId && racesMap[raceId]) || cardData.race || racePageObj.race || {};
 
   const meetingId = raceMeta.meetingId || cardData.meetingId;
   const meetingMeta =
@@ -124,111 +140,134 @@ function parseRacePage(html, url) {
     cardData.courseName ||
     "";
 
-  const raceTime =
-    raceMeta.raceTime ||
-    raceMeta.offTime ||
-    cardData.raceTime ||
-    "";
+  const offTime =
+    raceMeta.raceTime || raceMeta.offTime || cardData.raceTime || "";
 
-  const raceName =
+  const title =
     raceMeta.raceTitle ||
     raceMeta.title ||
     cardData.raceTitle ||
     $("h1").first().text().trim();
 
-  const distance =
-    raceMeta.distance ||
-    raceMeta.distanceYard ||
-    cardData.distance ||
-    "";
+  const distText = String(
+    raceMeta.distance || raceMeta.distanceYard || cardData.distance || ""
+  );
+  const surfaceText = String(
+    raceMeta.surface || meetingMeta.surface || cardData.surface || ""
+  );
+  const goingText = String(
+    raceMeta.going || meetingMeta.going || cardData.going || ""
+  );
+  const bettingForecast = String(
+    raceMeta.bettingForecast || cardData.bettingForecast || ""
+  );
 
-  const going =
-    raceMeta.going ||
-    meetingMeta.going ||
-    cardData.going ||
-    "";
+  const rawClassStr = String(
+    raceMeta.raceClass || raceMeta.class || cardData.raceClass || ""
+  );
+  const classMatch = rawClassStr.match(/(\d)/);
+  const raceClass = classMatch ? parseInt(classMatch[1], 10) : null;
 
-  const raceClass =
-    raceMeta.raceClass ||
-    raceMeta.class ||
-    cardData.raceClass ||
-    "";
-
-  // Extract raw runner list from whichever Redux slice holds it
   let rawRunners = [];
   if (Array.isArray(cardData.runners)) {
     rawRunners = cardData.runners;
   } else if (Array.isArray(racePageObj.runners)) {
     rawRunners = racePageObj.runners;
   } else if (Array.isArray(cardData.runnerIds)) {
-    rawRunners = cardData.runnerIds.map((id) => runnersIndex[id]).filter(Boolean);
+    rawRunners = cardData.runnerIds
+      .map((id) => runnersIndex[id])
+      .filter(Boolean);
   } else if (Object.keys(runnersIndex).length > 0) {
     rawRunners = Object.values(runnersIndex);
   }
 
-  const runners = rawRunners
-    .filter((r) => {
-      if (!r) return false;
-      const isNonRunner =
-        r.nonRunner === true ||
-        r.isNonRunner === true ||
-        String(r.status || "").toLowerCase() === "non-runner" ||
-        String(r.saddleCloth || "").toUpperCase() === "NR";
-      return !isNonRunner;
-    })
-    .map((r) => {
-      const horseName = (r.horseName || r.name || "").replace(/\s*\([A-Z]{2,3}\)\s*$/, "").trim();
-      const ts = Number(r.topspeed ?? r.adjustedTopspeed ?? r.ts ?? 0) || 0;
-      const rpr = Number(r.rpr ?? r.adjustedRpr ?? r.racingPostRating ?? 0) || 0;
-      const or = Number(r.officialRating ?? r.or ?? 0) || 0;
-      const form = String(r.form ?? r.formFigures ?? r.recentForm ?? "").trim();
-      const cdRaw = String(r.cd ?? r.courseDistance ?? "").toUpperCase();
-      const isCourseWinner = Boolean(r.courseWinner || cdRaw.includes("C"));
-      const isDistanceWinner = Boolean(r.distanceWinner || cdRaw.includes("D"));
-      const isCDWinner = Boolean(r.cdWinner || (isCourseWinner && isDistanceWinner) || cdRaw.includes("CD"));
-      const odds =
-        r.forecastOdds ||
-        r.bettingForecast ||
-        r.odds ||
-        r.liveOdds ||
-        "";
-      const jockey = r.jockeyName || r.jockey?.name || "";
-      const trainer = r.trainerName || r.trainer?.name || "";
-      const age = Number(r.age ?? 0) || 0;
-      const weight = r.weight || r.weightCarried || "";
-      const draw = r.draw || r.stall || "";
+  let nonRunnerCount = 0;
+  const runners = [];
 
-      return {
-        name: horseName,
-        saddleCloth: r.saddleCloth || r.clothNumber || "",
-        draw,
-        age,
-        weight,
-        jockey,
-        trainer,
-        form,
-        ts,
-        rpr,
-        or,
-        cd: cdRaw,
-        isCourseWinner,
-        isDistanceWinner,
-        isCDWinner,
-        odds,
-      };
-    })
-    .filter((r) => r.name);
+  for (const r of rawRunners) {
+    if (!r) continue;
+    const isNonRunner =
+      r.nonRunner === true ||
+      r.isNonRunner === true ||
+      String(r.status || "").toLowerCase() === "non-runner" ||
+      String(r.saddleCloth || "").toUpperCase() === "NR";
+    if (isNonRunner) {
+      nonRunnerCount += 1;
+      continue;
+    }
+
+    const name = (r.horseName || r.name || "")
+      .replace(/\s*\([A-Z]{2,3}\)\s*$/, "")
+      .trim();
+    if (!name) continue;
+
+    const cdRaw = String(r.cd ?? r.courseDistance ?? "").toUpperCase();
+    const hasCD = Boolean(r.cdWinner || r.courseDistanceWinner || cdRaw.includes("CD"));
+    const hasC = Boolean(r.courseWinner || cdRaw.includes("C")) || hasCD;
+    const hasD = Boolean(r.distanceWinner || cdRaw.includes("D")) || hasCD;
+
+    const ltoDistRaw = String(r.lastRunDistance || r.ltoDistance || "");
+    const ltoDistanceFurlongs = ltoDistRaw
+      ? parseDistanceToFurlongs(ltoDistRaw)
+      : null;
+
+    runners.push({
+      name,
+      hasCD,
+      hasC,
+      hasD,
+      formFigures: String(r.form ?? r.formFigures ?? r.recentForm ?? "").trim(),
+      jockey: r.jockeyName || r.jockey?.name || "",
+      trainer: r.trainerName || r.trainer?.name || "",
+      officialRating: String(r.officialRating ?? r.or ?? ""),
+      adjustedRpr:
+        parseInt(r.rpr ?? r.adjustedRpr ?? r.racingPostRating ?? 0, 10) || 0,
+      adjustedTs:
+        parseInt(r.topspeed ?? r.adjustedTopspeed ?? r.ts ?? 0, 10) || 0,
+      daysSinceLastRun:
+        parseInt(r.daysSinceLastRun ?? r.dslr ?? 0, 10) || null,
+      ltoRaceType: String(r.lastRunType || r.ltoRaceType || ""),
+      ltoDistanceFurlongs,
+      ltoGoing: String(r.lastRunGoing || r.ltoGoing || ""),
+      spotlight: String(r.spotlight || r.verdict || ""),
+    });
+  }
+
+  const isHandicap = /handicap/i.test(title) || Boolean(raceMeta.isHandicap);
+  const isDivided = /\(Div\s*(I|II|1|2)\)|Division\s*(1|2)/i.test(title);
+
+  let code = "FLAT_TURF";
+  if (/hurdle/i.test(title)) {
+    code = "HURDLE";
+  } else if (/chase/i.test(title)) {
+    code = "CHASE";
+  } else if (
+    /aw|all-weather|polytrack|tapeta|fibresand/i.test(`${surfaceText} ${course}`)
+  ) {
+    code = "FLAT_AW";
+  }
+
+  const distanceFurlongs = parseDistanceToFurlongs(distText);
+
+  console.log(
+    `Parsed ${course} ${offTime}: class=${raceClass}, hcap=${isHandicap}, runners=${runners.length}, maxTS=${Math.max(0, ...runners.map((x) => x.adjustedTs))}, maxRPR=${Math.max(0, ...runners.map((x) => x.adjustedRpr))}`
+  );
 
   return {
     url,
-    raceId,
     course,
-    time: raceTime,
-    title: raceName,
-    distance,
-    going,
+    offTime,
+    title,
     raceClass,
-    declaredRunners: runners.length,
+    isHandicap,
+    isDivided,
+    code,
+    distText,
+    goingText,
+    distanceFurlongs,
+    bettingForecast,
+    activeRunners: runners.length,
+    declaredRunners: runners.length + nonRunnerCount,
     runners,
   };
 }
@@ -718,15 +757,4 @@ export const handler = async (event) => {
       2
     ),
   };
-};
-if (process.env.GITHUB_ACTIONS === "true") {
-  handler()
-    .then((res) => {
-      console.log(res.body);
-      process.exit(0);
-    })
-    .catch((err) => {
-      console.error("Daily tips execution failed:", err);
-      process.exit(1);
-    });
 }
