@@ -1,3 +1,4 @@
+const MIDWEEK_ONLY_MODE = String(process.env.MIDWEEK_ONLY_MODE || "false").toLowerCase() === "true";
 import * as cheerio from "cheerio";
 
 async function fetchWithScraperApi(targetUrl) {
