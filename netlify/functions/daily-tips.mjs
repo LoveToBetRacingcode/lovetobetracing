@@ -45,7 +45,7 @@ function getTodayUkDateStr() {
 
 async function fetchTodaysRacecards(dateStr) {
   const targetDate = dateStr || getTodayUkDateStr();
-  const baseDomain = "https://racingpost.com";
+  const baseDomain = "https://www.racingpost.com";
   const linkSet = new Set();
 
   for (const path of ["/racecards", `/racecards/${targetDate}`]) {
