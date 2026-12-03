@@ -45,7 +45,7 @@ function getTodayUkDateStr() {
 
 async function fetchTodaysRacecards(dateStr) {
   const targetDate = dateStr || getTodayUkDateStr();
-  const baseDomain = "https://racingpost.com";
+  const baseDomain = "https://www.racingpost.com";
   const indexUrl = `${baseDomain}/racecards`;
 
   console.log(`Fetching index: ${indexUrl}`);
