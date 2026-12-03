@@ -1,11 +1,4 @@
-import Anthropic from "@anthropic-ai/sdk";
 import * as cheerio from "cheerio";
-
-const anthropic = new Anthropic({
-  apiKey: process.env.ANTHROPIC_API_KEY,
-});
-
-const MIDWEEK_ONLY_MODE = false;
 
 async function fetchWithScraperApi(targetUrl) {
   const apiKey = (process.env.SCRAPER_API_KEY || "").trim();
@@ -13,6 +6,7 @@ async function fetchWithScraperApi(targetUrl) {
     api_key: apiKey,
     url: targetUrl,
     country_code: "uk",
+    render: "true",
   });
   const fetchUrl = apiKey
     ? "https://scraperapi.com?" + params.toString()
@@ -32,199 +26,212 @@ async function fetchWithScraperApi(targetUrl) {
   return await res.text();
 }
 
+function getTodayUkDateStr() {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Europe/London",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
 async function fetchTodaysRacecards(dateStr) {
-  const baseDomain = "https://www." + "racingpost.com";
-  const tomorrow = "2026-12-03";
+  const targetDate = dateStr || getTodayUkDateStr();
+  const baseDomain = "https://racingpost.com";
+  const indexUrl = `${baseDomain}/racecards/${targetDate}`;
 
-  try {
-    const html = await fetchWithScraperApi(`${baseDomain}/racecards/${tomorrow}`);
-    const $ = cheerio.load(html);
-    const links = Array.from(
-      new Set(
-        $('a[href*="/racecards/"]')
-          .map((_, el) => $(el).attr("href"))
-          .get()
-          .filter((h) => h && h.includes(tomorrow) && /\/\d+\/?$/.test(h))
-      )
-    );
-    console.log("TOMORROW_LINKS:", links.length, links.slice(0, 5));
+  console.log(`Fetching index: ${indexUrl}`);
+  const indexHtml = await fetchWithScraperApi(indexUrl);
+  const $ = cheerio.load(indexHtml);
 
-    if (links.length > 0) {
-      const fullUrl = links[0].startsWith("http") ? links[0] : baseDomain + links[0];
-      const rHtml = await fetchWithScraperApi(fullUrl);
-      const $r = cheerio.load(rHtml);
-      const rpp = JSON.parse($r("#__NEXT_DATA__").html() || "{}")?.props?.pageProps || {};
-      const st = rpp.initialState || {};
-      console.log("MEETINGS_RACES:", JSON.stringify({ meetings: st.meetings, races: st.races }).slice(0, 2000));
-      console.log("RACE_PAGE:", JSON.stringify(st.racePage || st.raceCards || {}).slice(0, 3500));
+  const raceLinks = Array.from(
+    new Set(
+      $('a[href*="/racecards/"]')
+        .map((_, el) => $(el).attr("href"))
+        .get()
+        .filter((h) => h && h.includes(targetDate) && /\/\d+\/?$/.test(h))
+        .map((h) => (h.startsWith("http") ? h : baseDomain + h))
+    )
+  );
+
+  console.log(`Found ${raceLinks.length} racecard URLs for ${targetDate}`);
+
+  const races = [];
+  for (const url of raceLinks) {
+    try {
+      const html = await fetchWithScraperApi(url);
+      const parsed = parseRacePage(html, url);
+      if (parsed && parsed.runners && parsed.runners.length > 0) {
+        races.push(parsed);
+      }
+    } catch (err) {
+      console.error(`Failed to parse ${url}:`, err.message);
     }
-  } catch (err) {
-    console.error("Fetch failed:", err.message);
   }
 
-  return Array.of();
+  return races;
 }
 
 function parseRacePage(html, url) {
-  const $ = cheerio.load(html);console.log(`DEBUG ${url} -> title="${$("title").text().trim()}", hasNextData=${Boolean($("#__NEXT_DATA__").html())}, runnerRows=${$('[data-test-selector="RC-cardPage-runnerRow"]').length}`);
-
-  let course = $('[data-test-selector="RC-courseHeader__name"]').text().trim();
-  let offTime = $('[data-test-selector="RC-courseHeader__time"]').text().trim();
-  let title = $('[data-test-selector="RC-header__raceInstanceTitle"]').text().trim();
-  let classText = $('[data-test-selector="RC-header__raceClass"]').text().trim();
-  let distText = $('[data-test-selector="RC-header__raceDistanceRound"]').text().trim();
-  let surfaceText = $('[data-test-selector="RC-header__surface"]').text().trim();
-  let goingText = $('[data-test-selector="RC-header__going"]').text().trim();
-  let bettingForecast = $('[data-test-selector="RC-bettingForecast"]').text().trim();
-
-  const runners = Array.of();
-  let nonRunnerCount = 0;
-
-  // 1. Try Next.js __NEXT_DATA__ JSON payload first (used on modern Racing Post SSR pages)
+  const $ = cheerio.load(html);
   const nextDataRaw = $("#__NEXT_DATA__").html();
-  if (nextDataRaw) {
-    try {
-      const nextJson = JSON.parse(nextDataRaw);
-      const pageProps = nextJson?.props?.pageProps || {};
-      const card = pageProps.racecard || pageProps.race || pageProps.data?.racecard || {};
-      const raceInfo = card.race || card;
-      if (raceInfo.courseName) course = raceInfo.courseName;
-      if (raceInfo.raceTime) offTime = raceInfo.raceTime;
-      if (raceInfo.raceTitle) title = raceInfo.raceTitle;
-      if (raceInfo.raceClass) classText = `Class ${raceInfo.raceClass}`;
-      if (raceInfo.distance) distText = raceInfo.distance;
-      if (raceInfo.surface) surfaceText = raceInfo.surface;
-      if (raceInfo.going) goingText = raceInfo.going;
+  if (!nextDataRaw) return null;
 
-      const rawRunners = card.runners || raceInfo.runners || [];
-      for (const item of rawRunners) {
-        if (item.nonRunner || item.isNonRunner) {
-          nonRunnerCount += 1;
-          continue;
-        }
-        const name = (item.horseName || item.name || "").trim();
-        if (!name) continue;
-        const hasCD = Boolean(item.courseDistanceWinner || item.cd);
-        const hasC = Boolean(item.courseWinner || item.c) || hasCD;
-        const hasD = Boolean(item.distanceWinner || item.d) || hasCD;
-        runners.push({
-          name,
-          hasCD,
-          hasC,
-          hasD,
-          formFigures: String(item.form || item.formFigures || ""),
-          jockey: item.jockeyName || item.jockey?.name || "",
-          trainer: item.trainerName || item.trainer?.name || "",
-          officialRating: String(item.officialRating || item.or || ""),
-          adjustedRpr: parseInt(item.rpr || item.racingPostRating || 0, 10) || 0,
-          adjustedTs: parseInt(item.topspeed || item.ts || 0, 10) || 0,
-          daysSinceLastRun: parseInt(item.daysSinceLastRun || item.dslr || 0, 10) || null,
-          ltoRaceType: String(item.lastRunType || ""),
-          ltoDistanceFurlongs: item.lastRunDistance ? parseDistanceToFurlongs(String(item.lastRunDistance)) : null,
-          ltoGoing: String(item.lastRunGoing || ""),
-          spotlight: String(item.spotlight || item.verdict || ""),
-        });
-      }
-    } catch (_) {
-      // Fall back to DOM parsing below
-    }
+  let nextData;
+  try {
+    nextData = JSON.parse(nextDataRaw);
+  } catch {
+    return null;
   }
 
-  // 2. Fallback to DOM selectors if __NEXT_DATA__ didn't populate runners
-  if (runners.length === 0) {
-    $('[data-test-selector="RC-cardPage-runnerRow"]').each((_, row) => {
-      const hasNrClass = $(row).hasClass("RC-runnerRow_nonRunner");
-      const nrBadge = $(row).find('[data-test-selector="RC-cardPage-runnerNumber"]').text().trim();
-      if (hasNrClass || /\bNR\b/.test(nrBadge)) {
-        nonRunnerCount += 1;
-        return;
-      }
+  const pageProps = nextData?.props?.pageProps || {};
+  const state = pageProps.initialState || pageProps;
 
-      const name = $(row).find('[data-test-selector="RC-cardPage-runnerName"]').text().trim();
-      const cdText = $(row).find('[data-test-selector="RC-cardPage-runnerStats-cd"]').text().trim();
-      const formFigures = $(row).find('[data-test-selector="RC-cardPage-runnerForm"]').text().trim();
-      const jockey = $(row).find('[data-test-selector="RC-cardPage-runnerJockey-name"]').text().trim();
-      const trainer = $(row).find('[data-test-selector="RC-cardPage-runnerTrainer-name"]').text().trim();
-      const orText = $(row).find('[data-test-selector="RC-cardPage-runnerOr"]').text().trim();
-      const rprText = $(row).find('[data-test-selector="RC-cardPage-runnerRpr"]').text().trim();
-      const tsText = $(row).find('[data-test-selector="RC-cardPage-runnerTs"]').text().trim();
-      const dslrText = $(row).find('[data-test-selector="RC-cardPage-runnerStats-lastRun"]').text().trim();
-      const spotlight = $(row).find('[data-test-selector="RC-cardPage-runnerSpotlight"]').text().trim();
+  const raceIdMatch = url.match(/\/(\d+)\/?$/);
+  const raceId = raceIdMatch ? raceIdMatch[1] : null;
 
-      const ltoRaceType = $(row).attr("data-lto-type") || "";
-      const ltoDistText = $(row).attr("data-lto-dist") || "";
-      const ltoGoing = $(row).attr("data-lto-going") || "";
+  const racePageObj = state.racePage || {};
+  const raceCardsMap = state.raceCards || {};
+  const racesMap = state.races || {};
+  const meetingsMap = state.meetings || {};
+  const runnersIndex = state.runnersIndex || state.runners || {};
 
-      const tokens = cdText.split(/\s+/).filter(Boolean);
-      const hasCD = tokens.includes("CD");
-      const hasC = tokens.includes("C") || hasCD;
-      const hasD = tokens.includes("D") || hasCD;
+  const cardData =
+    (raceId && raceCardsMap[raceId]) ||
+    racePageObj.raceCard ||
+    racePageObj.card ||
+    Object.values(raceCardsMap)[0] ||
+    {};
 
-      let ltoDistanceFurlongs = null;
-      if (ltoDistText) {
-        ltoDistanceFurlongs = parseDistanceToFurlongs(ltoDistText);
-      }
+  const raceMeta =
+    (raceId && racesMap[raceId]) ||
+    cardData.race ||
+    racePageObj.race ||
+    {};
 
-      runners.push({
-        name,
-        hasCD,
-        hasC,
-        hasD,
-        formFigures,
+  const meetingId = raceMeta.meetingId || cardData.meetingId;
+  const meetingMeta =
+    (meetingId && meetingsMap[meetingId]) ||
+    cardData.meeting ||
+    racePageObj.meeting ||
+    {};
+
+  const course =
+    meetingMeta.courseName ||
+    meetingMeta.name ||
+    raceMeta.courseName ||
+    cardData.courseName ||
+    "";
+
+  const raceTime =
+    raceMeta.raceTime ||
+    raceMeta.offTime ||
+    cardData.raceTime ||
+    "";
+
+  const raceName =
+    raceMeta.raceTitle ||
+    raceMeta.title ||
+    cardData.raceTitle ||
+    $("h1").first().text().trim();
+
+  const distance =
+    raceMeta.distance ||
+    raceMeta.distanceYard ||
+    cardData.distance ||
+    "";
+
+  const going =
+    raceMeta.going ||
+    meetingMeta.going ||
+    cardData.going ||
+    "";
+
+  const raceClass =
+    raceMeta.raceClass ||
+    raceMeta.class ||
+    cardData.raceClass ||
+    "";
+
+  // Extract raw runner list from whichever Redux slice holds it
+  let rawRunners = [];
+  if (Array.isArray(cardData.runners)) {
+    rawRunners = cardData.runners;
+  } else if (Array.isArray(racePageObj.runners)) {
+    rawRunners = racePageObj.runners;
+  } else if (Array.isArray(cardData.runnerIds)) {
+    rawRunners = cardData.runnerIds.map((id) => runnersIndex[id]).filter(Boolean);
+  } else if (Object.keys(runnersIndex).length > 0) {
+    rawRunners = Object.values(runnersIndex);
+  }
+
+  const runners = rawRunners
+    .filter((r) => {
+      if (!r) return false;
+      const isNonRunner =
+        r.nonRunner === true ||
+        r.isNonRunner === true ||
+        String(r.status || "").toLowerCase() === "non-runner" ||
+        String(r.saddleCloth || "").toUpperCase() === "NR";
+      return !isNonRunner;
+    })
+    .map((r) => {
+      const horseName = (r.horseName || r.name || "").replace(/\s*\([A-Z]{2,3}\)\s*$/, "").trim();
+      const ts = Number(r.topspeed ?? r.adjustedTopspeed ?? r.ts ?? 0) || 0;
+      const rpr = Number(r.rpr ?? r.adjustedRpr ?? r.racingPostRating ?? 0) || 0;
+      const or = Number(r.officialRating ?? r.or ?? 0) || 0;
+      const form = String(r.form ?? r.formFigures ?? r.recentForm ?? "").trim();
+      const cdRaw = String(r.cd ?? r.courseDistance ?? "").toUpperCase();
+      const isCourseWinner = Boolean(r.courseWinner || cdRaw.includes("C"));
+      const isDistanceWinner = Boolean(r.distanceWinner || cdRaw.includes("D"));
+      const isCDWinner = Boolean(r.cdWinner || (isCourseWinner && isDistanceWinner) || cdRaw.includes("CD"));
+      const odds =
+        r.forecastOdds ||
+        r.bettingForecast ||
+        r.odds ||
+        r.liveOdds ||
+        "";
+      const jockey = r.jockeyName || r.jockey?.name || "";
+      const trainer = r.trainerName || r.trainer?.name || "";
+      const age = Number(r.age ?? 0) || 0;
+      const weight = r.weight || r.weightCarried || "";
+      const draw = r.draw || r.stall || "";
+
+      return {
+        name: horseName,
+        saddleCloth: r.saddleCloth || r.clothNumber || "",
+        draw,
+        age,
+        weight,
         jockey,
         trainer,
-        officialRating: orText,
-        adjustedRpr: parseInt(rprText, 10) || 0,
-        adjustedTs: parseInt(tsText, 10) || 0,
-        daysSinceLastRun: parseInt(dslrText, 10) || null,
-        ltoRaceType,
-        ltoDistanceFurlongs,
-        ltoGoing,
-        spotlight,
-      });
-    });
-  }
-
-  const classMatch = classText.match(/Class\s*(\d)/i);
-  let raceClass = null;
-  if (classMatch) {
-    raceClass = parseInt(classMatch.at(1), 10);
-  }
-
-  const isHandicap = /handicap/i.test(title);
-  const isDivided = /\(Div\s*(I|II|1|2)\)|Division\s*(1|2)/i.test(title);
-
-  let code = "FLAT_TURF";
-  if (/hurdle/i.test(title)) {
-    code = "HURDLE";
-  } else if (/chase/i.test(title)) {
-    code = "CHASE";
-  } else if (/aw|all-weather|polytrack|tapeta|fibresand/i.test(`${surfaceText} ${course}`)) {
-    code = "FLAT_AW";
-  }
-
-  const distanceFurlongs = parseDistanceToFurlongs(distText);
-
-  console.log(`Parsed ${course} ${offTime}: class=${raceClass}, hcap=${isHandicap}, runners=${runners.length}, maxTS=${Math.max(0, ...runners.map(r => r.adjustedTs))}, maxRPR=${Math.max(0, ...runners.map(r => r.adjustedRpr))}`);
+        form,
+        ts,
+        rpr,
+        or,
+        cd: cdRaw,
+        isCourseWinner,
+        isDistanceWinner,
+        isCDWinner,
+        odds,
+      };
+    })
+    .filter((r) => r.name);
 
   return {
     url,
+    raceId,
     course,
-    offTime,
-    title,
+    time: raceTime,
+    title: raceName,
+    distance,
+    going,
     raceClass,
-    isHandicap,
-    isDivided,
-    code,
-    distText,
-    goingText,
-    distanceFurlongs,
-    bettingForecast,
-    activeRunners: runners.length,
-    declaredRunners: runners.length + nonRunnerCount,
+    declaredRunners: runners.length,
     runners,
   };
 }
+
 function parseDistanceToFurlongs(distStr) {
   const mMatch = distStr.match(/(\d+)m/);
   const fMatch = distStr.match(/(\d+(?:\.\d+)?)f/);
