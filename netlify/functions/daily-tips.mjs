@@ -39,7 +39,7 @@ function getTodayUkDateStr() {
 async function fetchTodaysRacecards(dateStr) {
   const targetDate = dateStr || getTodayUkDateStr();
   const baseDomain = "https://racingpost.com";
-  const indexUrl = `${baseDomain}/racecards/${targetDate}`;
+  const indexUrl = `${baseDomain}/racecards`;
 
   console.log(`Fetching index: ${indexUrl}`);
   const indexHtml = await fetchWithScraperApi(indexUrl);
