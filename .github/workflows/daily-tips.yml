@@ -1,34 +1,27 @@
-name: Daily Racing Tips
+name: Daily Racing Tips (9:30 AM GMT)
 
 on:
   schedule:
-    - cron: "0 9 * * *"
+    - cron: '30 9 * * *'
   workflow_dispatch:
-    inputs:
-      dryRun:
-        description: "Run in dry-run mode (true or false)"
-        required: false
-        default: "true"
 
 jobs:
-  run-tips:
+  run-daily-tips:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
+      - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          node-version: '20'
 
-      - name: Install dependencies and Chromium
-        run: |
-          npm install
-          npm install playwright
-          npx playwright install chromium
+      - name: Install dependencies
+        run: npm ci
 
-      - name: Run daily-tips function
+      - name: Run daily selections script
+        run: node scripts/run-selections.js
         env:
           SCRAPER_API_KEY: ${{ secrets.SCRAPER_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
@@ -36,12 +29,4 @@ jobs:
           TELEGRAM_VIP_CHAT_ID: ${{ secrets.TELEGRAM_VIP_CHAT_ID }}
           TELEGRAM_PLACE_CHAT_ID: ${{ secrets.TELEGRAM_PLACE_CHAT_ID }}
           TELEGRAM_FREE_CHAT_ID: ${{ secrets.TELEGRAM_FREE_CHAT_ID }}
-        run: |
-          node -e '
-            import("./netlify/functions/daily-tips.mjs").then(async (m) => {
-              const dryRun = "${{ github.event.inputs.dryRun }}" === "true" ? "true" : "false";
-              const res = await m.handler({ queryStringParameters: { dryRun } });
-              console.log(res.body);
-            });
-          '
-
+          DRY_RUN: 'false'
