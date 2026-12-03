@@ -17,7 +17,7 @@ async function fetchWithScraperApi(targetUrl) {
     render: "true",
   });
   const fetchUrl = apiKey
-    ? "https://scraperapi.com?" + params.toString()
+    ? "https://api.scraperapi.com?" + params.toString()
     : targetUrl;
 
   const res = await fetch(fetchUrl, {
