@@ -45,34 +45,40 @@ function getTodayUkDateStr() {
 
 async function fetchTodaysRacecards(dateStr) {
   const targetDate = dateStr || getTodayUkDateStr();
-  const baseDomain = "https://www.racingpost.com";
-  const indexUrl = `${baseDomain}/racecards`;
-
-  console.log(`Fetching index: ${indexUrl}`);
-  const indexHtml = await fetchWithScraperApi(indexUrl);
-  const $ = cheerio.load(indexHtml);
-
+  const baseDomain = "https://racingpost.com";
   const linkSet = new Set();
-  $('a[href*="/racecards/"]').each((_, el) => {
-    const href = $(el).attr("href");
-    if (href && href.includes(targetDate) && /\/\d+\/?$/.test(href)) {
-      linkSet.add(href.startsWith("http") ? href : baseDomain + href);
-    }
-  });
 
-  // Also grab any collapsed UK/Irish race URLs embedded in HTML/scripts
-  const urlMatches =
-    indexHtml.match(
-      new RegExp(`/racecards/\\d+/[a-z0-9-]+/${targetDate}/\\d+`, "gi")
-    ) || [];
-  for (const m of urlMatches) {
-    linkSet.add(baseDomain + m);
+  for (const path of ["/racecards", `/racecards/${targetDate}`]) {
+    const indexUrl = `${baseDomain}${path}`;
+    console.log(`Fetching index: ${indexUrl}`);
+    const indexHtml = await fetchWithScraperApi(indexUrl);
+    const $ = cheerio.load(indexHtml);
+
+    $('a[href*="/racecards/"]').each((_, el) => {
+      const href = $(el).attr("href");
+      if (href && /\/racecards\/\d+\/[^/]+\/\d{4}-\d{2}-\d{2}\/\d+/.test(href)) {
+        linkSet.add(href.startsWith("http") ? href : baseDomain + href);
+      }
+    });
+
+    const rawMatches =
+      indexHtml.match(/\/racecards\/\d+\/[a-z0-9-]+\/\d{4}-\d{2}-\d{2}\/\d+/gi) || [];
+    for (const m of rawMatches) {
+      linkSet.add(baseDomain + m);
+    }
+
+    if (linkSet.size === 0) {
+      console.log(`No links on ${path}. HTML snippet:`, indexHtml.slice(0, 350).replace(/\s+/g, " "));
+    } else {
+      break;
+    }
   }
 
-  // Keep all UK, Irish, Scottish & Welsh tracks; skip international/virtual cards
   const foreignTag =
     /\/(happy-valley|sha-tin|deauville|chantilly|longchamp|meydan|turffontein|kenilworth|flemington|randwick|del-mar|gulfstream|virtual)/i;
-  const raceLinks = Array.from(linkSet).filter((u) => !foreignTag.test(u));
+  const raceLinks = Array.from(linkSet).filter(
+    (u) => u.includes(targetDate) && !foreignTag.test(u)
+  );
 
   console.log(`Found ${raceLinks.length} UK/IRE racecard URLs for ${targetDate}`);
 
