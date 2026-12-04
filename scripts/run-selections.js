@@ -1,5 +1,5 @@
 // scripts/run-selections.js
-// Love To Bet — Automated Daily Racing Tips Bot (Alistair / Arthur Vance Engine)
+// Love To Bet — Automated Daily Racing Tips Bot (Arthur Vance Engine)
 // Runs via GitHub Actions at 09:30 GMT daily (or manual workflow_dispatch)
 
 import fs from "fs";
@@ -21,9 +21,9 @@ const TELEGRAM_PLACE_CHAT_ID = process.env.TELEGRAM_PLACE_CHAT_ID;
 const TELEGRAM_FREE_CHAT_ID = process.env.TELEGRAM_FREE_CHAT_ID;
 const DRY_RUN = String(process.env.DRY_RUN || "").toLowerCase() === "true";
 
-// Keep concurrency at 2 with stagger so ScraperAPI headless browser renders every racecard fully
-const FETCH_CONCURRENCY = 2;
-const REQUEST_STAGGER_MS = 850;
+// Staggered 2-worker concurrency avoids ScraperAPI headless browser drops
+const CONCURRENCY = 2;
+const STAGGER_MS = 900;
 const MAX_RETRIES = 3;
 
 const UK_IRE_COURSES = new Set([
@@ -47,23 +47,14 @@ const UK_IRE_COURSES = new Set([
   "great yarmouth", "york"
 ]);
 
-const NOISE_LABELS = new Set([
-  "HORSE", "JOCKEY", "TRAINER", "AGE", "WGT", "WEIGHT", "OR", "TS", "RPR",
-  "FORM", "NO", "DRAW", "ODDS", "SP", "TIP", "VERDICT", "SILKS", "CARD",
-  "RACECARD", "NON-RUNNERS", "NON RUNNERS", "BETTING FORECAST", "GOING",
-  "DISTANCE", "CLASS", "PRIZE", "TV", "STALLS", "SHOW ALL", "HIDE ALL",
-  "QUOTE", "MY NOTES", "SPOTLIGHT FORM", "EXCLUDE", "SHOW CONTROLS"
-]);
-
 function getTargetDateISO() {
   if (process.env.TARGET_DATE) return process.env.TARGET_DATE.trim();
-  const now = new Date();
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone: "Europe/London",
     year: "numeric",
     month: "2-digit",
     day: "2-digit"
-  }).formatToParts(now);
+  }).formatToParts(new Date());
   const y = parts.find((p) => p.type === "year").value;
   const m = parts.find((p) => p.type === "month").value;
   const d = parts.find((p) => p.type === "day").value;
@@ -79,13 +70,13 @@ function isSaturdayUK(dateISO) {
   return weekday.toLowerCase().startsWith("sat");
 }
 
-// ============================================================================
-// 2. SCRAPERAPI FETCHING WITH RETRY & STAGGERED CONCURRENCY
-// ============================================================================
-
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function fetchViaScraperAPI(targetUrl, render = true) {
+// ============================================================================
+// 2. SCRAPERAPI FETCHING (STAGGERED RETRY)
+// ============================================================================
+
+async function fetchHtml(targetUrl) {
   if (!SCRAPER_API_KEY) {
     throw new Error("Missing SCRAPER_API_KEY environment variable");
   }
@@ -94,9 +85,7 @@ async function fetchViaScraperAPI(targetUrl, render = true) {
   apiUrl.searchParams.set("api_key", SCRAPER_API_KEY);
   apiUrl.searchParams.set("url", targetUrl);
   apiUrl.searchParams.set("country_code", "uk");
-  if (render) {
-    apiUrl.searchParams.set("render", "true");
-  }
+  apiUrl.searchParams.set("render", "true");
 
   let lastErr = null;
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
@@ -108,63 +97,54 @@ async function fetchViaScraperAPI(targetUrl, render = true) {
 
       if (res.status === 429 || res.status >= 500) {
         lastErr = new Error(`HTTP ${res.status} on ${targetUrl}`);
-        await sleep(2000 * attempt);
+        await sleep(1500 * attempt);
         continue;
       }
-
       if (!res.ok) {
         throw new Error(`HTTP ${res.status} on ${targetUrl}`);
       }
 
       const html = await res.text();
-      if (!html || html.length < 2000) {
-        lastErr = new Error(`Empty/short response (${html ? html.length : 0} bytes) on ${targetUrl}`);
-        await sleep(2000 * attempt);
+      if (!html || html.length < 1000) {
+        lastErr = new Error(`Short HTML (${html ? html.length : 0} bytes) on ${targetUrl}`);
+        await sleep(1500 * attempt);
         continue;
       }
-
       return html;
     } catch (err) {
       lastErr = err;
-      if (attempt < MAX_RETRIES) {
-        await sleep(2000 * attempt);
-      }
+      if (attempt < MAX_RETRIES) await sleep(1500 * attempt);
     }
   }
-
-  throw lastErr || new Error(`Failed fetching ${targetUrl}`);
+  throw lastErr || new Error(`Failed to fetch ${targetUrl}`);
 }
 
-async function mapWithConcurrency(items, concurrency, staggerMs, fn) {
+async function runStaggeredPool(items, concurrency, staggerMs, fn) {
   const results = new Array(items.length);
-  let idx = 0;
+  let nextIdx = 0;
 
   async function worker(workerId) {
-    if (workerId > 0 && staggerMs > 0) {
-      await sleep(workerId * staggerMs);
-    }
-    while (idx < items.length) {
-      const current = idx++;
-      results[current] = await fn(items[current], current);
-      if (staggerMs > 0) {
-        await sleep(staggerMs);
-      }
+    await sleep(workerId * staggerMs);
+    while (nextIdx < items.length) {
+      const i = nextIdx++;
+      results[i] = await fn(items[i], i);
+      if (nextIdx < items.length) await sleep(staggerMs);
     }
   }
 
   const workers = Array.from(
     { length: Math.min(concurrency, items.length) },
-    (_, i) => worker(i)
+    (_, w) => worker(w)
   );
   await Promise.all(workers);
   return results;
 }
 
 // ============================================================================
-// 3. MEETING & RACECARD URL DISCOVERY (ALL UK & IRELAND MEETINGS)
+// 3. MEETING & RACECARD URL DISCOVERY (UK & IRELAND)
 // ============================================================================
 
-function normalizeCourseSlug(slug) {
+function normalizeCourse(slug) {
   return String(slug || "")
     .toLowerCase()
     .replace(/-/g, " ")
@@ -174,68 +154,57 @@ function normalizeCourseSlug(slug) {
     .trim();
 }
 
-function isUkOrIreCourse(coursePart1, coursePart2) {
-  const c1 = normalizeCourseSlug(coursePart1);
-  const c2 = normalizeCourseSlug(coursePart2);
-  return UK_IRE_COURSES.has(c1) || UK_IRE_COURSES.has(c2);
+function isUkIreCourse(slug) {
+  return UK_IRE_COURSES.has(normalizeCourse(slug));
 }
 
-function isUkOrIreRaceUrl(urlStr, dateISO) {
-  try {
-    const u = new URL(urlStr);
-    if (!u.hostname.endsWith("racingpost.com")) return false;
-    const parts = u.pathname.split("/").filter(Boolean);
-    // Expected: /racecards/{courseId}/{courseSlug}/{YYYY-MM-DD}/{raceId}
-    if (parts[0] !== "racecards") return false;
-    if (parts.length < 5) return false;
-    if (parts[3] !== dateISO) return false;
-    if (!/^\d+$/.test(parts[4])) return false;
-    return isUkOrIreCourse(parts[1], parts[2]);
-  } catch {
-    return false;
-  }
-}
+function extractUrlsFromHtml(html, dateISO) {
+  const raceUrls = new Set();
+  const meetingUrls = new Set();
 
-function extractRaceUrlsFromHtml(html, dateISO) {
-  const found = new Set();
+  // Scan raw HTML (including embedded Next.js scripts) for /racecards/... paths
+  const pathRegex = new RegExp(
+    "(?:https?:\\/\\/(?:www\\.)?racingpost\\.com)?(\\/racecards\\/[a-z0-9\\-\\/]+)",
+    "gi"
+  );
 
-  // Unescape JSON-encoded slashes if present in Next.js script payloads
-  const normalizedHtml = String(html || "").replace(/\\\//g, "/");
-
-  // 1. Full URLs anywhere in HTML or embedded Next.js chunks
-  const absRegex = new RegExp("https?:\\/\\/(?:www\\.)?racingpost\\.com\\/racecards\\/[^\\s\"'<>\\\\]+", "gi");
   let m;
-  while ((m = absRegex.exec(normalizedHtml)) !== null) {
-    const clean = m[0].split("#")[0].split("?")[0].replace(/\/$/, "");
-    if (isUkOrIreRaceUrl(clean, dateISO)) {
-      found.add(clean);
+  while ((m = pathRegex.exec(html)) !== null) {
+    const cleanPath = m[1].split("#")[0].split("?")[0].replace(/\/$/, "");
+    const parts = cleanPath.split("/").filter(Boolean);
+    // Individual racecard: /racecards/{courseId}/{courseSlug}/{YYYY-MM-DD}/{raceId}
+    if (
+      parts.length >= 5 &&
+      parts[0] === "racecards" &&
+      parts[3] === dateISO &&
+      /^\d+$/.test(parts[4]) &&
+      (isUkIreCourse(parts[1]) || isUkIreCourse(parts[2]))
+    ) {
+      raceUrls.add(`https://www.racingpost.com/${parts.slice(0, 5).join("/")}`);
+      continue;
+    }
+
+    // Meeting hub: /racecards/{courseId}/{courseSlug}/{YYYY-MM-DD} or /racecards/{courseSlug}
+    if (
+      parts.length === 4 &&
+      parts[0] === "racecards" &&
+      parts[3] === dateISO &&
+      (isUkIreCourse(parts[1]) || isUkIreCourse(parts[2]))
+    ) {
+      meetingUrls.add(`https://www.racingpost.com/${parts.join("/")}`);
+    } else if (
+      parts.length === 2 &&
+      parts[0] === "racecards" &&
+      isUkIreCourse(parts[1])
+    ) {
+      meetingUrls.add(`https://www.racingpost.com/racecards/${parts[1]}/${dateISO}`);
     }
   }
 
-  // 2. Relative paths /racecards/{id}/{course}/{date}/{raceId} in hrefs or JSON strings
-  const relRegex = new RegExp("(\\/racecards\\/[^\\s\"'<>#?\\\\]+)", "gi");
-  while ((m = relRegex.exec(normalizedHtml)) !== null) {
-    const full = `https://www.racingpost.com${m[1].replace(/\/$/, "")}`;
-    if (isUkOrIreRaceUrl(full, dateISO)) {
-      found.add(full);
-    }
-  }
-
-  return Array.from(found);
-}
-
-function extractMeetingHubUrlsFromHtml(html, dateISO) {
-  const hubs = new Set();
-  const normalizedHtml = String(html || "").replace(/\\\//g, "/");
-  const hubRegex = new RegExp(`(\\/racecards\\/(\\d+)\\/([a-z0-9-]+)\\/${dateISO})(?:\\/all-races)?(?=["'\\s<>#?\\\\])`, "gi");
-  let m;
-  while ((m = hubRegex.exec(normalizedHtml)) !== null) {
-    const courseSlug = m[3];
-    if (isUkOrIreCourse(m[2], courseSlug)) {
-      hubs.add(`https://www.racingpost.com${m[1]}`);
-    }
-  }
-  return Array.from(hubs);
+  return {
+    raceUrls: Array.from(raceUrls),
+    meetingUrls: Array.from(meetingUrls)
+  };
 }
 
 async function fetchTodaysRacecards(dateISO) {
@@ -244,54 +213,53 @@ async function fetchTodaysRacecards(dateISO) {
     "https://www.racingpost.com/racecards"
   ];
 
-  const discovered = new Set();
+  const allRaces = new Set();
   const meetingHubs = new Set();
 
   for (const idxUrl of indexUrls) {
     console.log(`Fetching index: ${idxUrl}`);
     try {
-      const html = await fetchViaScraperAPI(idxUrl, true);
-      extractRaceUrlsFromHtml(html, dateISO).forEach((u) => discovered.add(u));
-      extractMeetingHubUrlsFromHtml(html, dateISO).forEach((h) => meetingHubs.add(h));
-      if (discovered.size > 0) {
-        break;
-      }
+      const html = await fetchHtml(idxUrl);
+      const { raceUrls, meetingUrls } = extractUrlsFromHtml(html, dateISO);
+      raceUrls.forEach((u) => allRaces.add(u));
+      meetingUrls.forEach((u) => meetingHubs.add(u));
+      if (allRaces.size > 0 || meetingHubs.size > 0) break;
     } catch (err) {
-      console.error(`Index fetch warning (${idxUrl}): ${err.message}`);
+      console.error(`Index warning (${idxUrl}): ${err.message}`);
     }
   }
 
-  // Expand any collapsed meetings whose race URLs were not already present
-  const coveredCourses = new Set(
-    Array.from(discovered).map((u) => new URL(u).pathname.split("/").filter(Boolean)[2])
+  // Expand any collapsed UK/IRE meeting hubs (e.g., Newcastle AW, Dundalk AW)
+  const coveredPrefixes = new Set(
+    Array.from(allRaces).map((u) => u.split("/").slice(0, 6).join("/"))
   );
-  const missingHubs = Array.from(meetingHubs).filter((hubUrl) => {
-    const courseSlug = new URL(hubUrl).pathname.split("/").filter(Boolean)[2];
-    return !coveredCourses.has(courseSlug);
+  const missingHubs = Array.from(meetingHubs).filter((hub) => {
+    const slug = hub.split("/")[5] || hub.split("/")[4] || "";
+    return !Array.from(coveredPrefixes).some((p) => p.includes(`/${slug}/`));
   });
 
   if (missingHubs.length > 0) {
-    console.log(`Expanding ${missingHubs.length} collapsed UK/IRE meeting hub(s)...`);
-    await mapWithConcurrency(missingHubs, FETCH_CONCURRENCY, REQUEST_STAGGER_MS, async (hubUrl) => {
+    await runStaggeredPool(missingHubs, CONCURRENCY, STAGGER_MS, async (hubUrl) => {
       try {
-        const hubHtml = await fetchViaScraperAPI(hubUrl, true);
-        extractRaceUrlsFromHtml(hubHtml, dateISO).forEach((u) => discovered.add(u));
+        const hubHtml = await fetchHtml(hubUrl);
+        const { raceUrls } = extractUrlsFromHtml(hubHtml, dateISO);
+        raceUrls.forEach((u) => allRaces.add(u));
       } catch (err) {
-        console.error(`Hub fetch warning (${hubUrl}): ${err.message}`);
+        console.error(`Meeting hub warning (${hubUrl}): ${err.message}`);
       }
     });
   }
 
-  const list = Array.from(discovered);
-  console.log(`Found ${list.length} UK/IRE racecard URLs for ${dateISO}`);
-  return list;
+  const finalList = Array.from(allRaces);
+  console.log(`Found ${finalList.length} UK/IRE racecard URLs for ${dateISO}`);
+  return finalList;
 }
 
 // ============================================================================
-// 4. RENDERED HTML DOM PARSER (METADATA + RUNNERS)
+// 4. DIRECT RENDERED HTML DOM PARSER
 // ============================================================================
 
-function decodeHtmlEntities(str) {
+function decodeEntities(str) {
   return String(str || "")
     .replace(/&amp;/g, "&")
     .replace(/&quot;/g, '"')
@@ -299,20 +267,20 @@ function decodeHtmlEntities(str) {
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&nbsp;/g, " ")
-    .replace(/&#(\d+);/g, (_, code) => String.fromCharCode(Number(code)));
+    .replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
 }
 
 function htmlToLines(html) {
-  const cleaned = String(html || "")
+  const text = String(html || "")
     .replace(/<script[\s\S]*?<\/script>/gi, "\n")
     .replace(/<style[\s\S]*?<\/style>/gi, "\n")
     .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
-    .replace(/<(?:br|\/p|\/div|\/li|\/tr|\/td|\/th|\/h[1-6]|\/span|\/section|\/article|\/header)[^>]*>/gi, "\n")
+    .replace(/<(?:br|\/p|\/div|\/li|\/tr|\/td|\/th|\/h[1-6]|\/section|\/article)[^>]*>/gi, "\n")
     .replace(/<[^>]+>/g, " ");
 
-  return decodeHtmlEntities(cleaned)
+  return decodeEntities(text)
     .split(/\r?\n/)
-    .map((line) => line.replace(/\s+/g, " ").trim())
+    .map((l) => l.replace(/\s+/g, " ").trim())
     .filter(Boolean);
 }
 
@@ -336,9 +304,8 @@ function parseDistanceToFurlongs(distText) {
   const yMatch = s.match(/(\d+)y/);
   if (yMatch) yards = parseInt(yMatch[1], 10);
 
-  if (miles === 0 && furlongs === 0 && yards === 0) return null;
-  const total = miles * 8 + furlongs + yards / 220;
-  return Math.round(total * 100) / 100;
+  if (!miles && !furlongs && !yards) return null;
+  return Math.round((miles * 8 + furlongs + yards / 220) * 100) / 100;
 }
 
 function fractionalToDecimal(oddsStr) {
@@ -349,140 +316,126 @@ function fractionalToDecimal(oddsStr) {
   if (!m) return null;
   const num = parseFloat(m[1]);
   const den = parseFloat(m[2]);
-  if (!den) return null;
-  return Math.round((num / den + 1) * 100) / 100;
+  return den ? Math.round((num / den + 1) * 100) / 100 : null;
 }
 
 function parseBettingForecast(lines) {
-  const forecastMap = new Map();
-  const fullText = lines.join(" ");
-  const bfMatch = fullText.match(/Betting Forecast\s*:?\s*([\s\S]{10,600}?)(?:Verdict|Spotlight|Postdata|Key Stats|Timeform|18\+|$)/i);
-  if (!bfMatch) return forecastMap;
+  const map = new Map();
+  const full = lines.join(" ");
+  const bf = full.match(/Betting Forecast\s*:?\s*([\s\S]{10,600}?)(?:Verdict|Spotlight|Postdata|Key Stats|18\+|$)/i);
+  if (!bf) return map;
 
-  const segment = bfMatch[1];
-  const itemRegex = /\b(Evs|Evens|\d+\/\d+)\s+([A-Za-z0-9'’.\-\s]{2,35}?)(?=,|\s+\d+\/\d+|\s+Evs|\s+Evens|$)/gi;
+  const re = /\b(Evs|Evens|\d+\/\d+)\s+([A-Za-z0-9'’.\-\s]{2,35}?)(?=,|\s+\d+\/\d+|\s+Evs|\s+Evens|$)/gi;
   let m;
-  while ((m = itemRegex.exec(segment)) !== null) {
+  while ((m = re.exec(bf[1])) !== null) {
     const odds = m[1];
     const horse = m[2].trim().toLowerCase();
     const dec = fractionalToDecimal(odds);
-    if (horse && dec) {
-      forecastMap.set(horse, { fractional: odds, decimal: dec });
-    }
+    if (horse && dec) map.set(horse, { fractional: odds, decimal: dec });
   }
-  return forecastMap;
+  return map;
 }
 
-function isLikelyHorseName(line) {
-  if (!line || line.length < 2 || line.length > 38) return false;
-  const upper = line.toUpperCase();
-  if (NOISE_LABELS.has(upper)) return false;
-  if (/^(OR|TS|RPR|J:|T:|CD|C|D|NR|BF|TV|RTV|ATR|ITV)\b/i.test(line)) return false;
-  if (/^\d/.test(line)) return false;
+function isHorseNameCandidate(line) {
+  if (!line || line.length < 2 || line.length > 36) return false;
+  if (/^(NO|DRAW|HORSE|OR|TS|RPR|AGE|WEIGHT|JOCKEY|TRAINER|ODDS|QUOTE|MY NOTES|SPOTLIGHT|FORM|EXCLUDE|SHOW CONTROLS|CARD|COMPACT|SMART STATS)\b/i.test(line)) {
+    return false;
+  }
+  if (/^(J:|T:|OR:|TS:|RPR:|NR\b|\d)/i.test(line)) return false;
   if (/[/:|]/.test(line)) return false;
-  if (/^(?:b|ch|br|gr|bl|ro)\s+(?:g|c|f|m|h|r)\b/i.test(line)) return false;
-  if (/^\d+\s*yo\b/i.test(line)) return false;
-  if (/^\d+\s*st\b/i.test(line)) return false;
-  if (/\b(handicap|hurdle|chase|stakes|maiden|novice|juvenile|class|going|furlongs|runners|forecast|bookmaker|odds)\b/i.test(line)) return false;
+  if (/\b(handicap|hurdle|chase|stakes|maiden|novice|juvenile|class|going|runners|forecast|fences)\b/i.test(line)) {
+    return false;
+  }
   return /^[A-Za-z][A-Za-z0-9'’.\-\s]+$/.test(line);
 }
 
-function parseRunnersFromDomLines(lines, forecastMap) {
+function parseRunnersFromDom(lines, forecastMap) {
   const runners = [];
-  const seenNames = new Set();
+  const seen = new Set();
 
-  // Anchor directly on Racing Post's rendered rating line: "OR: 142 TS: 97 RPR: 153" (or with "-")
-  const ratingAnchors = [];
+  // Anchor directly on Racing Post's rendered rating line: "OR: 142 TS: 97 RPR: 153" (or "OR: - TS: ... RPR: ...")
+  const ratingIndices = [];
   for (let i = 0; i < lines.length; i++) {
-    if (/\bOR\s*:\s*(?:\d{1,3}|-)\s+TS\s*:\s*(?:\d{1,3}|-)\s+RPR\s*:\s*(?:\d{1,3}|-)/i.test(lines[i])) {
-      ratingAnchors.push(i);
+    if (/\bOR:\s*(?:\d{1,3}|-)\s+TS:\s*(?:\d{1,3}|-)\s+RPR:\s*(?:\d{1,3}|-)/i.test(lines[i])) {
+      ratingIndices.push(i);
     }
   }
 
-  for (let a = 0; a < ratingAnchors.length; a++) {
-    const rIdx = ratingAnchors[a];
-    const prevAnchor = a > 0 ? ratingAnchors[a - 1] : Math.max(0, rIdx - 22);
-    const nextAnchor = a + 1 < ratingAnchors.length ? ratingAnchors[a + 1] : Math.min(lines.length, rIdx + 12);
+  for (let idx = 0; idx < ratingIndices.length; idx++) {
+    const rLineIdx = ratingIndices[idx];
+    const prevIdx = idx > 0 ? ratingIndices[idx - 1] : Math.max(0, rLineIdx - 20);
+    const start = Math.max(prevIdx + 1, rLineIdx - 16);
+    const block = lines.slice(start, rLineIdx + 1);
+    const blockText = block.join(" | ");
 
-    const blockStart = Math.max(prevAnchor + 1, rIdx - 18);
-    const blockEnd = Math.min(nextAnchor, rIdx + 6);
-    const blockLines = lines.slice(blockStart, blockEnd);
-    const blockText = blockLines.join(" | ");
+    // Exclude Non-Runners
+    if (/\bNR\s*\(\d+\)|\bNON[- ]RUNNER\b/i.test(blockText)) continue;
 
-    // Skip Non-Runners
-    if (/\bNR\s*\(\d+\)|\bNON[- ]RUNNER\b/i.test(blockText)) {
-      continue;
-    }
-
-    const rMatch = lines[rIdx].match(/\bOR\s*:\s*(\d{1,3}|-)\s+TS\s*:\s*(\d{1,3}|-)\s+RPR\s*:\s*(\d{1,3}|-)/i);
+    // Extract OR, TS, RPR from exact line
+    const rMatch = lines[rLineIdx].match(/\bOR:\s*(\d{1,3}|-)\s+TS:\s*(\d{1,3}|-)\s+RPR:\s*(\d{1,3}|-)/i);
     const orVal = rMatch && rMatch[1] !== "-" ? parseInt(rMatch[1], 10) : 0;
     const tsVal = rMatch && rMatch[2] !== "-" ? parseInt(rMatch[2], 10) : 0;
     const rprVal = rMatch && rMatch[3] !== "-" ? parseInt(rMatch[3], 10) : 0;
 
-    // Extract Jockey & Trainer anywhere in the runner block
-    let jockey = "";
-    let trainer = "";
-    const jMatch = blockText.match(/\bJ:\s*([^|]+?)(?=\s*\d+\s*st|\s*\bT:|\s*\|)/i);
-    if (jMatch) jockey = jMatch[1].trim();
-    const tMatch = blockText.match(/\bT:\s*(?:\d+\s+)?([^|]+?)(?=\s*\d+%|\s*\|)/i);
-    if (tMatch) trainer = tMatch[1].trim();
-
-    // Scan upward from rIdx to locate Horse Name, Saddle Number, Draw, Form, and CD/C/D badges
+    // Walk backwards from rating line to extract Jockey, Trainer, Badges, Form, Saddle No, Horse Name
     let horseName = "";
     let saddleNo = null;
     let draw = null;
     let form = "";
+    let jockey = "";
+    let trainer = "";
     let cd = false;
     let c = false;
     let d = false;
 
-    for (let k = rIdx - 1; k >= blockStart; k--) {
-      const candidate = lines[k];
+    for (let k = rLineIdx - 1; k >= start; k--) {
+      const ln = lines[k];
 
-      // Check badges
-      const upperTok = candidate.trim().toUpperCase();
-      if (/\bCD\b/.test(upperTok) && upperTok.length <= 10) {
+      const jMatch = ln.match(/\bJ:\s*([^|]+?)(?:\s+\d+\s*st\b|\s+T:|$)/i);
+      if (jMatch && !jockey) jockey = jMatch[1].trim();
+
+      const tMatch = ln.match(/\bT:\s*(?:\d+\s+)?([^|]+?)(?:\s+\d+%|$)/i);
+      if (tMatch && !trainer) trainer = tMatch[1].trim();
+
+      const tok = ln.toUpperCase();
+      if (/\bCD\b|\bC\s+D\b/.test(tok)) {
         cd = true;
         c = true;
         d = true;
-      } else if (upperTok === "C" || /^C\s+BF$/.test(upperTok)) {
+      } else if (tok === "C" || /^C\b/.test(tok)) {
         c = true;
-      } else if (upperTok === "D" || /^D\s+BF$/.test(upperTok)) {
+      } else if (tok === "D" || /^D\b/.test(tok)) {
         d = true;
       }
 
-      if (!horseName && isLikelyHorseName(candidate)) {
-        // Strip trailing country/days-since-run suffixes like "IRE 51" or "(IRE)"
-        horseName = candidate
-          .replace(/\s*\([A-Z]{2,3}\)\s*/g, " ")
-          .replace(/\s+(?:IRE|FR|GB|GER|USA|ITY|SPA|AUS|NZ)\b(?:\s+\d{1,3})?$/i, "")
+      if (!form && /^(?:\/|\d|[PUFBDRO\-]){2,15}$/i.test(ln.replace(/\s+/g, "")) && !/^\d{1,2}$/.test(ln)) {
+        form = ln;
+      }
+
+      if (!saddleNo && /^\d{1,2}$/.test(ln)) {
+        saddleNo = parseInt(ln, 10);
+      }
+
+      if (!draw && /^\(\d{1,2}\)$/.test(ln)) {
+        draw = parseInt(ln.replace(/[()]/g, ""), 10);
+      }
+
+      if (!horseName && isHorseNameCandidate(ln)) {
+        // Strip country suffix & days-since-run superscript (e.g., "Captain Teague IRE 51" -> "Captain Teague")
+        horseName = ln
           .replace(/\s+\d{1,3}$/, "")
+          .replace(/\s+(?:IRE|FR|GB|GER|USA|ITY|SPA|AUS|NZ|CAN|JPN)\b.*$/i, "")
           .trim();
-        continue;
-      }
-
-      if (!saddleNo && /^\d{1,2}$/.test(candidate)) {
-        saddleNo = parseInt(candidate, 10);
-      }
-
-      if (!draw && /^\(\d{1,2}\)$/.test(candidate)) {
-        draw = parseInt(candidate.replace(/[()]/g, ""), 10);
-      }
-
-      if (!form && /^[0-9PUFBDRO\/\-]{2,14}$/i.test(candidate.replace(/\s+/g, "")) && !/^\d{1,2}$/.test(candidate)) {
-        form = candidate.trim();
       }
     }
 
     if (c && d) cd = true;
     if (!horseName) continue;
+    const key = horseName.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
 
-    const normKey = horseName.toLowerCase();
-    if (seenNames.has(normKey)) continue;
-    seenNames.add(normKey);
-
-    const fc = forecastMap.get(normKey) || null;
-
+    const fc = forecastMap.get(key) || null;
     runners.push({
       name: horseName,
       saddleNo,
@@ -507,90 +460,84 @@ function parseRunnersFromDomLines(lines, forecastMap) {
 function parseRacePage(html, url) {
   const lines = htmlToLines(html);
   const urlParts = new URL(url).pathname.split("/").filter(Boolean);
-  // URL format: /racecards/{courseId}/{courseSlug}/{YYYY-MM-DD}/{raceId}
   const urlCourse = (urlParts[2] || urlParts[1] || "")
     .replace(/-/g, " ")
     .replace(/\b\w/g, (ch) => ch.toUpperCase());
 
-  const titleTagMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
-  const pageTitleTag = titleTagMatch ? decodeHtmlEntities(titleTagMatch[1]).replace(/\s+/g, " ").trim() : "";
+  const titleMatch = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+  const pageTitle = titleMatch ? decodeEntities(titleMatch[1]).replace(/\s+/g, " ").trim() : "";
 
   const h1Match = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
-  const h1Text = h1Match ? decodeHtmlEntities(h1Match[1].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim() : "";
+  const h1Text = h1Match ? decodeEntities(h1Match[1].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim() : "";
 
   const h2Match = html.match(/<h2[^>]*>([\s\S]*?)<\/h2>/i);
-  const h2Text = h2Match ? decodeHtmlEntities(h2Match[1].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim() : "";
+  const h2Text = h2Match ? decodeEntities(h2Match[1].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim() : "";
 
-  // Off time from h1 or <title> (avoid top "next race" banner by prioritizing h1 and <title>)
+  // Off time & course from <h1> (e.g., "14:15 Sandown") or <title>
   let time = "";
-  const timeMatch = `${h1Text} ${pageTitleTag}`.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
-  if (timeMatch) {
-    time = `${timeMatch[1].padStart(2, "0")}:${timeMatch[2]}`;
+  const tm = `${h1Text} ${pageTitle}`.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
+  if (tm) time = `${tm[1].padStart(2, "0")}:${tm[2]}`;
+
+  let course = urlCourse;
+  const h1Course = h1Text.replace(/\b([01]?\d|2[0-3]):([0-5]\d)\b/, "").trim();
+  if (h1Course && isUkIreCourse(h1Course)) {
+    course = h1Course;
   }
 
-  // Course name from URL slug (authoritative, never fooled by "next race" header)
-  const course = urlCourse;
+  // Race title from <h2> or <title>
+  const raceTitle = h2Text || pageTitle.split("|")[0].trim() || urlCourse;
+  const headerBlob = `${pageTitle} | ${h1Text} | ${h2Text} | ${lines.slice(0, 70).join(" | ")}`;
 
-  // Race title from h2 or <title>
-  let raceTitle = h2Text || pageTitleTag.split("|")[0].trim() || `${time} ${course}`;
-  raceTitle = raceTitle.replace(/^\d+m(?:\s*\d+(?:½|\.5)?f)?(?:\s*\(\s*\d+m[^)]*\))?\s*/i, "").trim();
-
-  const headerWindow = `${pageTitleTag} | ${h1Text} | ${h2Text} | ${lines.slice(0, 80).join(" | ")}`;
-
-  // Handicap check (title, h2, or rating band like 0-125, 47-65)
+  // Strict Handicap detection
   const isHandicap =
-    /\bhandicap\b|\bhcap\b|\bnursery\b/i.test(headerWindow) ||
-    /\(\s*\d{1,3}yo\+?\s+\d{1,3}-\d{2,3}\s*\)/i.test(headerWindow);
+    /\bhandicap\b|\bhcap\b|\bnursery\b/i.test(headerBlob) ||
+    /\(\s*\d{1,3}yo\+?\s+\d{1,3}-\d{2,3}\s*\)/i.test(headerBlob);
 
-  // Strict Class extraction: "(Class 3)" or "Class 3" or "Cl3"
+  // Strict Class detection: "(Class 3)" or "Class 3" or "Cl3"
   let raceClass = null;
-  const classMatch = headerWindow.match(/\(\s*Class\s*([1-7])\s*\)|\bClass\s*([1-7])\b|\bCl\s*([1-7])\b/i);
+  const classMatch = headerBlob.match(/\(\s*Class\s*([1-7])\s*\)|\bClass\s*([1-7])\b|\bCl\s*([1-7])\b/i);
   if (classMatch) {
     raceClass = parseInt(classMatch[1] || classMatch[2] || classMatch[3], 10);
   } else if (
     isHandicap &&
-    /dundalk|curragh|leopardstown|naas|navan|fairyhouse|punchestown|galway|cork|limerick|tipperary|gowran|thurles|wexford|down|sligo|roscommon|kilbeggan|killarney|listowel|tramore|clonmel|bellewstown|ballinrobe|laytown/i.test(
-      course
-    )
+    /dundalk|curragh|leopardstown|naas|navan|fairyhouse|punchestown|galway|cork|limerick|tipperary|gowran|thurles|wexford|down|sligo|roscommon|kilbeggan|killarney|listowel|tramore|clonmel|bellewstown|ballinrobe|laytown/i.test(course)
   ) {
-    const bandMatch = headerWindow.match(/\b(\d{2,3})-(\d{2,3})\b/);
-    const topBand = bandMatch ? parseInt(bandMatch[2], 10) : 80;
-    if (topBand >= 95) raceClass = 2;
-    else if (topBand >= 80) raceClass = 3;
-    else if (topBand >= 65) raceClass = 4;
+    const band = headerBlob.match(/\b(\d{2,3})-(\d{2,3})\b/);
+    const top = band ? parseInt(band[2], 10) : 80;
+    if (top >= 95) raceClass = 2;
+    else if (top >= 80) raceClass = 3;
+    else if (top >= 65) raceClass = 4;
     else raceClass = 5;
   }
 
-  // Distance extraction from h2 or header lines
+  // Distance
   let distanceText = "";
   let distanceFurlongs = null;
-  const distRegex = /\b(\d+m(?:\s*\d+(?:½|\.5)?f)?(?:\s*\d+y)?|\d+(?:½|\.5)?f(?:\s*\d+y)?)\b/i;
-  for (const candidate of [h2Text, ...lines.slice(0, 70)]) {
-    const dm = String(candidate || "").match(distRegex);
-    if (dm) {
-      const parsedF = parseDistanceToFurlongs(dm[1]);
-      if (parsedF && parsedF >= 5 && parsedF <= 36) {
-        distanceText = dm[1];
-        distanceFurlongs = parsedF;
-        break;
-      }
+  const dm = `${h2Text} ${lines.slice(0, 65).join(" ")}`.match(
+    /\b(\d+m(?:\s*\d+(?:½|\.5)?f)?(?:\s*\d+y)?|\d+(?:½|\.5)?f(?:\s*\d+y)?)\b/i
+  );
+  if (dm) {
+    const f = parseDistanceToFurlongs(dm[1]);
+    if (f && f >= 5 && f <= 36) {
+      distanceText = dm[1];
+      distanceFurlongs = f;
     }
   }
 
-  // Going extraction
+  // Going
   let going = "Unknown";
-  const goingMatch = headerWindow.match(/Going\s*:\s*([A-Za-z\s,\-()]+?)(?:\||GoingStick|Rail|Weather|Surface|Class|Cl\d|$)/i);
-  if (goingMatch && goingMatch[1].trim().length >= 3) {
-    going = goingMatch[1].trim();
-  } else if (/\b(?:aw|all-weather|polytrack|tapeta|fibresand)\b/i.test(headerWindow)) {
+  const gm = headerBlob.match(/Going\s*:?\s*([A-Za-z\s,\-()]+?)(?:\||GoingStick|Rail|Weather|Surface|Partly|Cloudy|Sunny|Rain|Showers|$)/i);
+  if (gm && gm[1].trim().length >= 3) {
+    going = gm[1].trim();
+  } else if (/\b(?:aw|all-weather|polytrack|tapeta|fibresand)\b/i.test(headerBlob)) {
     going = "Standard";
   }
 
-  const isJumps = /\b(hurdle|chase|nh flat|bumper|steeplechase)\b/i.test(headerWindow);
+  const isJumps = /\b(hurdle|chase|nh flat|bumper|steeplechase)\b/i.test(headerBlob);
   const code = isJumps ? "NH" : "Flat";
 
   const forecastMap = parseBettingForecast(lines);
-  const runners = parseRunnersFromDomLines(lines, forecastMap);
+  const runners = parseRunnersFromDom(lines, forecastMap);
 
   const maxTS = runners.reduce((m, r) => Math.max(m, r.ts || 0), 0);
   const maxRPR = runners.reduce((m, r) => Math.max(m, r.rpr || 0), 0);
@@ -617,7 +564,6 @@ function parseRacePage(html, url) {
 // ============================================================================
 
 function evaluateAndRouteRace(race) {
-  // Gate 1: Class 1-4 Handicaps with 5+ active runners
   if (!race.isHandicap) return null;
   if (!race.raceClass || race.raceClass < 1 || race.raceClass > 4) return null;
   if (!race.runners || race.runners.length < 5) return null;
@@ -625,9 +571,6 @@ function evaluateAndRouteRace(race) {
   const runnerCount = race.runners.length;
   const f = race.distanceFurlongs;
 
-  // Distance Rules:
-  // - Flat: 7f to 1m4f (7f - 12f), or <7f sprints ONLY if <10 runners
-  // - NH: 2m to 3m (16f - 24f), or >3m staying ONLY if selection holds CD or C+D
   let requiresStayingCD = false;
   if (f !== null) {
     if (race.code === "Flat") {
@@ -639,7 +582,7 @@ function evaluateAndRouteRace(race) {
     }
   }
 
-  // Step 1 Precedence: Adjusted TS Top 2 + Adjusted RPR Top 3
+  // Step 1: Adjusted TS Top 2 + Adjusted RPR Top 3
   const validTS = race.runners.filter((r) => r.ts > 0).sort((a, b) => b.ts - a.ts);
   const validRPR = race.runners.filter((r) => r.rpr > 0).sort((a, b) => b.rpr - a.rpr);
 
@@ -648,14 +591,11 @@ function evaluateAndRouteRace(race) {
   const top2TS = new Set(validTS.slice(0, 2).map((r) => r.name));
   const top3RPR = new Set(validRPR.slice(0, 3).map((r) => r.name));
 
-  const step1Candidates = race.runners.filter(
-    (r) => top2TS.has(r.name) && top3RPR.has(r.name)
-  );
+  const step1 = race.runners.filter((r) => top2TS.has(r.name) && top3RPR.has(r.name));
+  if (step1.length === 0) return null;
 
-  if (step1Candidates.length === 0) return null;
-
-  // Step 2 Audit: Course/Distance suitability (CD or C+D)
-  const audited = step1Candidates.filter((r) => {
+  // Step 2: Course / Distance suitability audit
+  const audited = step1.filter((r) => {
     const hasCD = r.cd || (r.c && r.d);
     if (requiresStayingCD && !hasCD) return false;
     return r.cd || r.c || r.d;
@@ -722,9 +662,7 @@ async function generateArthurVanceWriteup(selection) {
     `💰 𝗦𝗧𝗔𝗞𝗜𝗡𝗚: ${stakeAdvice} — ${betType} (${runnerCount} runners)\n` +
     `📝 𝗔𝗡𝗔𝗟𝗬𝗦𝗜𝗦: Stands out on combined Topspeed and Racing Post Ratings in this Class ${race.raceClass} handicap with proven course and distance credentials.`;
 
-  if (!ANTHROPIC_API_KEY) {
-    return fallbackText;
-  }
+  if (!ANTHROPIC_API_KEY) return fallbackText;
 
   const prompt = `You are Arthur Vance, senior form expert and creator of the Gold Star & Place-Only mathematical racing engines at Love To Bet (lovetobetracing.com).
 Write a crisp, authoritative Telegram betting alert for the following verified selection using Unicode Mathematical Sans-Serif Bold inline headers (e.g., 𝗦𝗘𝗟𝗘𝗖𝗧𝗜𝗢𝗡:, 𝗥𝗔𝗧𝗜𝗡𝗚𝗦:, 𝗦𝗧𝗔𝗞𝗜𝗡𝗚:, 𝗙𝗢𝗥𝗠 𝗔𝗡𝗗 𝗩𝗔𝗟𝗨𝗘:).
@@ -752,14 +690,9 @@ Recommended Bet: ${stakeAdvice} (${betType})`;
         messages: [{ role: "user", content: prompt }]
       })
     });
-
-    if (!res.ok) {
-      return fallbackText;
-    }
-
+    if (!res.ok) return fallbackText;
     const data = await res.json();
-    const text = data?.content?.[0]?.text?.trim();
-    return text || fallbackText;
+    return data?.content?.[0]?.text?.trim() || fallbackText;
   } catch {
     return fallbackText;
   }
@@ -776,8 +709,7 @@ async function sendTelegramMessage(chatId, text) {
     return;
   }
 
-  const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`;
-  const res = await fetch(url, {
+  const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -788,8 +720,7 @@ async function sendTelegramMessage(chatId, text) {
   });
 
   if (!res.ok) {
-    const errBody = await res.text();
-    console.error(`Telegram error (${chatId}): ${res.status} ${errBody}`);
+    console.error(`Telegram error (${chatId}): ${res.status} ${await res.text()}`);
   }
 }
 
@@ -801,27 +732,17 @@ async function main() {
   const dateISO = getTargetDateISO();
   const raceUrls = await fetchTodaysRacecards(dateISO);
 
-  let printedDebugSample = false;
-
-  const parsedRaces = await mapWithConcurrency(
+  const parsedRaces = await runStaggeredPool(
     raceUrls,
-    FETCH_CONCURRENCY,
-    REQUEST_STAGGER_MS,
+    CONCURRENCY,
+    STAGGER_MS,
     async (url) => {
       try {
-        const html = await fetchViaScraperAPI(url, true);
+        const html = await fetchHtml(url);
         const race = parseRacePage(html, url);
         console.log(
           `Parsed ${race.course} ${race.time}: class=${race.raceClass}, hcap=${race.isHandicap}, runners=${race.runners.length}, maxTS=${race.maxTS}, maxRPR=${race.maxRPR}`
         );
-
-        if (!printedDebugSample && race.isHandicap && race.runners.length > 0) {
-          printedDebugSample = true;
-          console.log(
-            `[Debug sample] ${race.course} ${race.time} | title="${race.title}" | class=${race.raceClass} | hcap=${race.isHandicap} | dist=${race.distanceText} (${race.distanceFurlongs}f) | going="${race.going}" | runners=${race.runners.length} | sampleRunner=${JSON.stringify(race.runners[0])}`
-          );
-        }
-
         return race;
       } catch (err) {
         console.error(`Error parsing ${url}: ${err.message}`);
@@ -835,9 +756,7 @@ async function main() {
 
   for (const race of validRaces) {
     const evaluation = evaluateAndRouteRace(race);
-    if (evaluation) {
-      qualified.push(evaluation);
-    }
+    if (evaluation) qualified.push(evaluation);
   }
 
   qualified.sort((a, b) => {
