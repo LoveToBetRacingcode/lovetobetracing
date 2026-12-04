@@ -205,7 +205,34 @@ function extractRaceUrlsFromHtml(html, dateISO) {
     }
   }
 
+  // Also check JSON-escaped slashes (https:\/\/www.racingpost.com\/racecards\/...)
+  const escapedRegex = new RegExp("https?:\\\\\\/\\\\\\/(?:www\\.)?racingpost\\.com\\\\\\/racecards\\\\\\/[^\\s\"'<>]+", "gi");
+  while ((m = escapedRegex.exec(html)) !== null) {
+    const unescaped = m[0].replace(/\\\//g, "/").split("#")[0].split("?")[0].replace(/\/$/, "");
+    if (isUkOrIreRaceUrl(unescaped, dateISO)) {
+      found.add(unescaped);
+    }
+  }
+
   return Array.from(found);
+}
+
+function extractMeetingHubUrlsFromHtml(html, dateISO) {
+  const hubs = new Set();
+  const relRegex = new RegExp("href=[\"'](\\/racecards\\/[^\"'#?]+)[\"']", "gi");
+  let m;
+  while ((m = relRegex.exec(html)) !== null) {
+    const parts = m[1].split("/").filter(Boolean);
+    // Meeting hub pattern: /racecards/{course}/{course-slug}/{YYYY-MM-DD} or /racecards/{course}/{YYYY-MM-DD}
+    if (parts[0] === "racecards" && parts.includes(dateISO) && parts.length <= 4) {
+      const course1 = normalizeCourseSlug(parts[1]);
+      const course2 = normalizeCourseSlug(parts[2]);
+      if (UK_IRE_COURSES.has(course1) || UK_IRE_COURSES.has(course2)) {
+        hubs.add(`https://www.racingpost.com${m[1].replace(/\/$/, "")}`);
+      }
+    }
+  }
+  return Array.from(hubs);
 }
 
 async function fetchTodaysRacecards(dateISO) {
@@ -215,19 +242,32 @@ async function fetchTodaysRacecards(dateISO) {
   ];
 
   const discovered = new Set();
+  const meetingHubs = new Set();
 
   for (const idxUrl of indexUrls) {
     console.log(`Fetching index: ${idxUrl}`);
     try {
       const html = await fetchViaScraperAPI(idxUrl, true);
-      const urls = extractRaceUrlsFromHtml(html, dateISO);
-      urls.forEach((u) => discovered.add(u));
-      if (discovered.size > 0) {
+      extractRaceUrlsFromHtml(html, dateISO).forEach((u) => discovered.add(u));
+      extractMeetingHubUrlsFromHtml(html, dateISO).forEach((h) => meetingHubs.add(h));
+      if (discovered.size >= 15) {
         break;
       }
     } catch (err) {
       console.error(`Index fetch warning (${idxUrl}): ${err.message}`);
     }
+  }
+
+  // If collapsed meetings left some meetings undiscovered, fetch any discovered meeting hubs
+  if (meetingHubs.size > 0) {
+    await mapWithConcurrency(Array.from(meetingHubs), 3, async (hubUrl) => {
+      try {
+        const hubHtml = await fetchViaScraperAPI(hubUrl, true);
+        extractRaceUrlsFromHtml(hubHtml, dateISO).forEach((u) => discovered.add(u));
+      } catch (err) {
+        console.error(`Hub fetch warning (${hubUrl}): ${err.message}`);
+      }
+    });
   }
 
   const list = Array.from(discovered);
@@ -578,7 +618,12 @@ function parseRacePage(html, url) {
     going,
     runners,
     maxTS,
-    maxRPR
+    maxRPR,
+    _rawMeta: {
+      htmlBytes: html.length,
+      pageTitleTag,
+      sampleLines: lines.slice(0, 20)
+    }
   };
 }
 
@@ -778,10 +823,10 @@ async function main() {
           `Parsed ${race.course} ${race.time}: class=${race.raceClass}, hcap=${race.isHandicap}, runners=${race.runners.length}, maxTS=${race.maxTS}, maxRPR=${race.maxRPR}`
         );
 
-        if (!printedDebugSample && race.isHandicap && race.runners.length > 0) {
+        if (!printedDebugSample && (race.runners.length > 0 || race.isHandicap)) {
           printedDebugSample = true;
           console.log(
-            `[Debug sample] ${race.course} ${race.time} | title="${race.title}" | class=${race.raceClass} | hcap=${race.isHandicap} | dist=${race.distanceText} (${race.distanceFurlongs}f) | going="${race.going}" | runners=${race.runners.length} | sampleRunner=${JSON.stringify(race.runners[0])}`
+            `[Debug sample] ${race.course} ${race.time} | title="${race.title}" | class=${race.raceClass} | hcap=${race.isHandicap} | dist=${race.distanceText} (${race.distanceFurlongs}f) | going="${race.going}" | runners=${race.runners.length} | sampleRunner=${JSON.stringify(race.runners[0] || null)}`
           );
         }
 
@@ -794,6 +839,14 @@ async function main() {
   );
 
   const validRaces = parsedRaces.filter(Boolean);
+
+  if (!printedDebugSample && validRaces.length > 0) {
+    const first = validRaces[0];
+    console.log(
+      `[Zero-runner diagnostic] url=${first.url} | bytes=${first._rawMeta.htmlBytes} | titleTag="${first._rawMeta.pageTitleTag}" | lines=${JSON.stringify(first._rawMeta.sampleLines)}`
+    );
+  }
+
   const qualified = [];
 
   for (const race of validRaces) {
