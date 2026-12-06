@@ -21,7 +21,7 @@ const DRY_RUN = String(process.env.DRY_RUN || "").toLowerCase() === "true";
 const FETCH_CONCURRENCY = 2;
 const FETCH_STAGGER_MS = 900;
 const MAX_RETRIES = 3;
-
+const RP_BASE = ["https://www.racingpost.com", "racecards"].join("/");
 const UK_COURSES = new Set([
   "aintree", "ascot", "ayr", "bangor-on-dee", "bangor", "bath", "beverley",
   "brighton", "carlisle", "cartmel", "catterick", "chelmsford", "chelmsford city",
@@ -224,9 +224,10 @@ function discoverUkMeetingAllRacesUrls(indexHtml, dateISO) {
     const courseId = m[1];
     const courseSlug = m[2];
     if (!UK_COURSES.has(normalizeCourse(courseSlug))) continue;
-    meetingUrls.add(`https://racingpost.com{courseId}/${courseSlug}/${dateISO}/all-races`);
+fallbackRaceUrls.add(`${RP_BASE}/${courseId}/${courseSlug}/${dateISO}/${m[4]}`);
     if (m[4] !== "all-races") {
-      fallbackRaceUrls.add(`https://racingpost.com{courseId}/${courseSlug}/${dateISO}/${m[4]}`);
+fallbackRaceUrls.add(`${RP_BASE}/${courseId}/${courseSlug}/${dateISO}/${m[4]}`);
+    }
     }
   }
   return {
@@ -927,14 +928,14 @@ async function main() {
     const filePath = path.resolve(process.cwd(), LOCAL_HTML_FILE);
     console.log(`[OFFLINE MODE] Reading local HTML: ${filePath}`);
     const html = fs.readFileSync(filePath, "utf8");
-    const chunks = splitMeetingHtmlIntoRaceChunks(html, `https://racingpost.com{dateISO}/999999`);
+    const chunks = splitMeetingHtmlIntoRaceChunks(html, `${RP_BASE}/0/offline/${dateISO}/999999`);
     for (const chunk of chunks) {
       const race = parseSingleRaceChunk(chunk.html, chunk.url);
       console.log(`Parsed ${race.course} ${race.time}: class=${race.raceClass}, hcap=${race.isHandicap}, code=${race.code}, dist=${race.distanceText}, runners=${race.runners.length}/${race.declaredRunners}`);
       parsedRaces.push(race);
     }
   } else {
-    const indexUrl = `https://racingpost.com{dateISO}`;
+    const indexUrl = `${RP_BASE}/${dateISO}`;
     console.log(`Fetching UK racecards index: ${indexUrl}`);
     const indexHtml = await fetchViaScraperAPI(indexUrl);
     const { meetingUrls, fallbackRaceUrls } = discoverUkMeetingAllRacesUrls(indexHtml, dateISO);
