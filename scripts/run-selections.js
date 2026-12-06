@@ -449,13 +449,13 @@ function parseSingleRaceChunk(html, url) {
   let time = "";
   const tm = headerScope.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
   if (tm) time = `${tm[1].padStart(2, "0")}:${tm[2]}`;
-
-    let raceTitle = (h1Text || pageTitle.split("|")[0]).replace(/^[^>]*>\s*/, "").trim();
+  let raceTitle = (h1Text || pageTitle.split("|")[0]).replace(/^[^>]*>\s*/, "").trim();
   for (const line of lines.slice(0, 40)) {
     const cleanLine = line.replace(/^[^>]*>\s*/, "").trim();
     if (
       cleanLine.length >= 12 &&
       cleanLine.length <= 150 &&
+      !/goingstick|weather|watered/i.test(cleanLine) &&
       /\b(handicap|hurdle|chase|stakes|maiden|novice|juvenile|nursery|bumper|flat)\b/i.test(cleanLine)
     ) {
       raceTitle = cleanLine;
@@ -495,8 +495,8 @@ function parseSingleRaceChunk(html, url) {
   const isAW = AW_COURSES.has(normalizeCourse(course)) || /\b(?:aw|all-weather|polytrack|tapeta|fibresand)\b/i.test(headerScope);
   if (going === "Unknown" && isAW) going = "Standard";
 
-  const isHurdle = /\bhurdle\b/i.test(headerScope);
-  const isChase = /\b(?:chase|steeplechase)\b/i.test(headerScope);
+  const isHurdle = /\bhurdle\b/i.test(raceTitle);
+  const isChase = /\b(?:chase|steeplechase)\b/i.test(raceTitle);
   const code = isChase ? "Chase" : isHurdle ? "Hurdle" : isAW ? "AW" : "Flat";
 
   const forecastMap = parseBettingForecastFromText(fullText);
@@ -558,18 +558,27 @@ function evaluateV13Race(race, dateISO) {
 
   if (race.code === "AW" && f !== null && f <= 6.5 && fieldSize > 10) return null;
 
-  let isOver2m5fChase = false;
+  // Chases: Class 2–3 ONLY, strictly 2m to 2m5f (15.5f to 21.2f)
+  if (race.code === "Chase") {
+    if (race.raceClass > 3) {
+      console.log(`  -> Skipped Class ${race.raceClass} Chase (Chases restricted to Class 2–3 only)`);
+      return null;
+    }
+    if (f !== null && (f < 15.5 || f > 21.2)) {
+      console.log(`  -> Skipped Chase distance: ${f}f (strictly 2m–2m5f / 15.5f–21.2f only)`);
+      return null;
+    }
+  }
+
+  // Hurdles: Class 2–4, strictly 2m to 2m5f (15.5f to 21.2f)
+  if (race.code === "Hurdle" && f !== null && (f < 15.5 || f > 21.2)) {
+    console.log(`  -> Skipped Hurdle distance: ${f}f (strictly 2m–2m5f / 15.5f–21.2f only)`);
+    return null;
+  }
+
   if (f !== null) {
     if (race.code === "Flat" && (f < 7 || f > 16)) return null;
     if (race.code === "AW" && (f < 5 || f > 16)) return null;
-    if (race.code === "Hurdle" && (f < 15.5 || f > 21.2)) {
-      console.log(`  -> Skipped hurdle distance: ${f}f (outside 15.5f–21.2f)`);
-      return null;
-    }
-    if (race.code === "Chase") {
-      if (f < 15.5 || f > 28.5) return null;
-      if (f > 21.2) isOver2m5fChase = true;
-    }
   }
 
   const surviving = race.runners.filter((r) => {
@@ -601,12 +610,14 @@ function evaluateV13Race(race, dateISO) {
       if (race.code === "Flat" && r.age >= 7) reasons.push(`age=${r.age}`);
       if (race.code === "AW" && r.age >= 8) reasons.push(`age=${r.age}`);
       if (race.code === "Hurdle" && (r.age >= 9 || r.age < 5)) reasons.push(`age=${r.age}`);
-      if (race.code === "Chase" && (r.age >= 10 || (r.age === 5 && month >= 2))) reasons.push(`age=${r.age}`);
+      if (race.code === "Chase" && (r.age >= 10 || (r.age === 5 && month >= 2) || r.age < 6 || r.age > 8)) {
+        reasons.push(`age=${r.age}`);
+      }
     }
 
-    if (isOver2m5fChase && (!r.cd || !r.oddsDec || r.oddsDec <= 3.5)) reasons.push("over2m5fChaseRule");
     if (r.postdataTr === "X" && !r.cd) reasons.push("postdataTr=X");
 
+    if (!r.oddsDec) reasons.push("missingOdds");
     if (r.oddsDec !== null) {
       if (r.oddsDec < 3.25) reasons.push(`odds<9/4(${r.oddsFrac})`);
       if (r.oddsDec > 26.0) reasons.push(`odds>25/1(${r.oddsFrac})`);
@@ -652,7 +663,12 @@ function evaluateV13Race(race, dateISO) {
     const rprTier = r.adjRPR === rprValues[0] ? 1 : rprValues[1] && r.adjRPR === rprValues[1] ? 2 : r.adjRPR >= top3RprCut ? 3 : 99;
     const hitsTop2TS = tsTier <= 2;
     const hitsTop3RPR = rprTier <= 3;
-    if (!hitsTop2TS && !hitsTop3RPR) continue;
+
+    // Both GOLD and SILVER strictly require Top-2 Adj TS AND Top-3 Adj RPR
+    if (!hitsTop2TS || !hitsTop3RPR) {
+      console.log(`  [TIER] ${r.name}: TS_Tier=${tsTier} RPR_Tier=${rprTier} -> Excluded (must hit BOTH Top-2 TS and Top-3 RPR)`);
+      continue;
+    }
 
     const triggers = [];
     const hasTriggerA = (r.runStyle === "Led" && soleLeaderCount === 1) || (r.runStyle === "Tracked Leaders" && soleLeaderCount === 2);
@@ -668,7 +684,7 @@ function evaluateV13Race(race, dateISO) {
 
     let grade = null;
     if (hitsTop2TS && hitsTop3RPR && triggers.length >= 3 && (hasTriggerB || hasTriggerA)) grade = "GOLD";
-    else if ((hitsTop2TS || hitsTop3RPR) && triggers.length >= 2) grade = "SILVER";
+    else if (hitsTop2TS && hitsTop3RPR && triggers.length >= 2) grade = "SILVER";
 
     console.log(`  [TIER] ${r.name}: TS_Tier=${tsTier} RPR_Tier=${rprTier} Triggers=${triggers.length} (${triggers.join(", ")}) -> Grade=${grade || "NONE"}`);
     if (!grade) continue;
