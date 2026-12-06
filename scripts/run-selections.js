@@ -229,7 +229,6 @@ fallbackRaceUrls.add(`${RP_BASE}/${courseId}/${courseSlug}/${dateISO}/${m[4]}`);
 fallbackRaceUrls.add(`${RP_BASE}/${courseId}/${courseSlug}/${dateISO}/${m[4]}`);
     }
     }
-  }
   return {
     meetingUrls: Array.from(meetingUrls),
     fallbackRaceUrls: Array.from(fallbackRaceUrls)
