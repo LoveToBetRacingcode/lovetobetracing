@@ -1,135 +1,43 @@
-const { chromium } = require('playwright');
+name: Love To Bet - V13 Daily Selections
 
-let _browser = null;
-let _context = null;
+on:
+  schedule:
+    # Runs daily at 09:30 UTC (09:30 GMT in winter)
+    - cron: '30 9 * * *'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Run in Dry-Run Shadow Mode (true/false)'
+        required: true
+        default: 'true'
 
-/**
- * Parses a raw browser Cookie header string ("name=val; name2=val2")
- * into Playwright cookie objects scoped to .racingpost.com
- */
-function parseCookieHeader(rawCookie) {
-  if (!rawCookie || typeof rawCookie !== 'string') return [];
-  return rawCookie
-    .split(';')
-    .map((pair) => pair.trim())
-    .filter(Boolean)
-    .map((pair) => {
-      const eqIdx = pair.indexOf('=');
-      if (eqIdx === -1) return null;
-      const name = pair.slice(0, eqIdx).trim();
-      const value = pair.slice(eqIdx + 1).trim();
-      if (!name) return null;
-      return {
-        name,
-        value,
-        domain: '.racingpost.com',
-        path: '/',
-        httpOnly: false,
-        secure: true,
-        sameSite: 'Lax',
-      };
-    })
-    .filter(Boolean);
-}
+jobs:
+  run-v13-selections:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
 
-/**
- * Launches a single shared Chromium context with RP_COOKIE injected
- */
-async function getPlaywrightContext() {
-  if (_context) return _context;
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-  _browser = await chromium.launch({
-    headless: true,
-    args: [
-      '--no-sandbox',
-      '--disable-setuid-sandbox',
-      '--disable-dev-shm-usage',
-      '--disable-blink-features=AutomationControlled',
-    ],
-  });
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
 
-  _context = await _browser.newContext({
-    userAgent:
-      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
-    viewport: { width: 1440, height: 900 },
-    locale: 'en-GB',
-    timezoneId: 'Europe/London',
-  });
+      - name: Install Node dependencies
+        run: npm install
 
-  // Inject logged-in Racing Post session cookies
-  const rawCookie = process.env.RP_COOKIE || '';
-  const cookies = parseCookieHeader(rawCookie);
-  if (cookies.length > 0) {
-    await _context.addCookies(cookies);
-    console.log(`[Playwright] Injected ${cookies.length} Racing Post session cookies.`);
-  } else {
-    console.warn('[Playwright] WARNING: RP_COOKIE is empty — Postdata & Adjusted ratings may be hidden.');
-  }
+      - name: Install Playwright Chromium & system dependencies
+        run: npx playwright install --with-deps chromium
 
-  // Block images, fonts, and media to speed up card loads and save bandwidth
-  await _context.route('**/*', (route) => {
-    const type = route.request().resourceType();
-    if (['image', 'media', 'font'].includes(type)) {
-      return route.abort();
-    }
-    return route.continue();
-  });
-
-  return _context;
-}
-
-/**
- * Fetches full rendered HTML for a Racing Post URL using Playwright Chromium
- * (Replaces fetchViaScraperAPI)
- */
-async function fetchPageHtml(url, retries = 2) {
-  const context = await getPlaywrightContext();
-
-  for (let attempt = 1; attempt <= retries + 1; attempt++) {
-    const page = await context.newPage();
-    try {
-      await page.goto(url, {
-        waitUntil: 'domcontentloaded',
-        timeout: 45000,
-      });
-
-      // Dismiss OneTrust / cookie banner if it appears
-      const acceptBtn = page.locator('#onetrust-accept-btn-handler');
-      if (await acceptBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-        await acceptBtn.click().catch(() => {});
-      }
-
-      // Wait briefly for dynamic racecard / Postdata / odds blocks to hydrate
-      await page.waitForTimeout(2500);
-
-      const html = await page.content();
-
-      // Quick sanity check that Racing Post rendered real content
-      if (!html || html.length < 5000) {
-        throw new Error(`Short HTML response (${html ? html.length : 0} bytes)`);
-      }
-
-      return html;
-    } catch (err) {
-      console.warn(`[Playwright] Attempt ${attempt} failed for ${url}: ${err.message}`);
-      if (attempt > retries) throw err;
-      await new Promise((res) => setTimeout(res, 2000 * attempt));
-    } finally {
-      await page.close().catch(() => {});
-    }
-  }
-}
-
-/**
- * Cleanly shuts down Playwright Chromium at the end of the run
- */
-async function closePlaywright() {
-  if (_context) {
-    await _context.close().catch(() => {});
-    _context = null;
-  }
-  if (_browser) {
-    await _browser.close().catch(() => {});
-    _browser = null;
-  }
-}
+      - name: Run V13 Master Selections Engine
+        env:
+          RP_COOKIE: ${{ secrets.RP_COOKIE }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_VIP_CHAT_ID: ${{ secrets.TELEGRAM_VIP_CHAT_ID }}
+          TELEGRAM_PLACE_CHAT_ID: ${{ secrets.TELEGRAM_PLACE_CHAT_ID }}
+          TELEGRAM_FREE_CHAT_ID: ${{ secrets.TELEGRAM_FREE_CHAT_ID }}
+          DRY_RUN: ${{ github.event.inputs.dry_run || 'true' }}
+        run: node scripts/run-selections.js
