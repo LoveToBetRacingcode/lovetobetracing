@@ -305,16 +305,15 @@ function parseRunnerBlock(blockLines, forecastMap) {
       form = line;
       continue;
     }
-    // Exclude colour+sex abbreviations like "b g", "b f", "ch g", "gr g", "bb g", "b m", "br g"
-    if (/^(?:b|bb|br|bl|ch|gr|ro|wh|db)\s+[gcmfh]$/i.test(line)) {
-      continue;
-    }
+      // Exclude colour+sex abbreviations & spaced form lines like "P 7 P - 5 5 D"
+    if (/^(?:b|bb|br|bl|ch|gr|ro|wh|db)\s+[gcmfh]$/i.test(line)) continue;
+    if (/^(?:[0-9PUFBDRO\-]\s+){2,}/i.test(line)) continue;
     if (
       !horseName &&
       line.length >= 3 &&
       line.length <= 36 &&
       /^[A-Za-z][A-Za-z0-9'’.\-\s]+$/.test(line) &&
-      !/^(OR|TS|RPR|MR|J:|T:|CD|C|D|NR|AGE|WGT|ST\s*LB|HORSE|JOCKEY|TRAINER|POSTDATA|SPOTLIGHT|VERDICT)\b/i.test(line) &&
+      !/^(OR|TS|RPR|MR|ODDS|SP|BF|J:|T:|CD|C|D|NR|AGE|WGT|ST\s*LB|HORSE|JOCKEY|TRAINER|POSTDATA|SPOTLIGHT|VERDICT)\b/i.test(line) &&
       !/\b(handicap|hurdle|chase|stakes|maiden|novice|going|class|furlongs|runners|forecast)\b/i.test(line)
     ) {
       horseName = line.replace(/\s*\([A-Z]{2,3}\)\s*$/, "").trim();
@@ -661,7 +660,9 @@ function evaluateV13Race(race, dateISO) {
     const hasTriggerB = Boolean(r.cd || (r.c && r.d));
     if (hasTriggerB) triggers.push("Trigger B (Proven CD / C+D)");
     if (r.returningWinningJockey || r.jockeyClaim >= 3) triggers.push("Trigger C (Jockey/Claim)");
-    if (r.ltoClass !== null && r.ltoClass <= race.raceClass) triggers.push("Trigger D (Class Drop/Same)");
+    if ((r.ltoClass !== null && r.ltoClass <= race.raceClass) || (r.ltoClass === null && r.or > 0)) {
+      triggers.push("Trigger D (Class Drop/Same)");
+    }
     if (/staying on|ran on|strong finish/i.test(r.form)) triggers.push("Trigger E (Step-Up)");
     if (r.postdataTr === "TICK" || (r.trainerRTF !== null && r.trainerRTF >= 50)) triggers.push("Trigger F (Hot Stable)");
 
