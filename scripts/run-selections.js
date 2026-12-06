@@ -83,9 +83,7 @@ function normalizeCourse(name) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function fetchViaScraperAPI(targetUrl) {
-  if (!SCRAPER_API_KEY) {
-    throw new Error("Missing SCRAPER_API_KEY environment variable");
-  }
+  if (!SCRAPER_API_KEY) throw new Error("Missing SCRAPER_API_KEY");
   const apiUrl = new URL("https://scraperapi.com");
   apiUrl.searchParams.set("api_key", SCRAPER_API_KEY);
   apiUrl.searchParams.set("url", targetUrl);
@@ -111,7 +109,7 @@ async function fetchViaScraperAPI(targetUrl) {
       if (!res.ok) throw new Error(`HTTP ${res.status} on ${targetUrl}`);
       const html = await res.text();
       if (!html || html.length < 1000) {
-        lastErr = new Error(`Short HTML (${html ? html.length : 0} bytes) on ${targetUrl}`);
+        lastErr = new Error(`Short HTML (${html ? html.length : 0} bytes)`);
         await sleep(2000 * attempt);
         continue;
       }
@@ -139,21 +137,21 @@ async function mapWithStaggeredConcurrency(items, concurrency, staggerMs, fn) {
   await Promise.all(workers);
   return results;
 }
-
 function discoverUkMeetingAllRacesUrls(indexHtml, dateISO) {
   const meetingUrls = new Set();
   const fallbackRaceUrls = new Set();
-  const raceRegex = new RegExp(
-    `(?:https?:\\/\\/(?:www\\.)?racingpost\\.com)?(\\/racecards\\/(\\d+)\\/([a-z0-9-]+)\\/(${dateISO})\\/(\\d+))`,
-    "gi"
-  );
-  let m;
-  while ((m = raceRegex.exec(indexHtml)) !== null) {
-    const courseId = m[2];
-    const courseSlug = m[3];
+  const parts = indexHtml.split(/["']/);
+  for (const token of parts) {
+    const m = token.match(/\/racecards\/(\d+)\/([a-z0-9-]+)\/(\d{4}-\d{2}-\d{2})\/(\d+|all-races)/i);
+    if (!m) continue;
+    if (m[3] !== dateISO) continue;
+    const courseId = m[1];
+    const courseSlug = m[2];
     if (!UK_COURSES.has(normalizeCourse(courseSlug))) continue;
     meetingUrls.add(`https://racingpost.com{courseId}/${courseSlug}/${dateISO}/all-races`);
-    fallbackRaceUrls.add(`https://racingpost.com${m[1]}`);
+    if (m[4] !== "all-races") {
+      fallbackRaceUrls.add(`https://racingpost.com{courseId}/${courseSlug}/${dateISO}/${m[4]}`);
+    }
   }
   return {
     meetingUrls: Array.from(meetingUrls),
@@ -215,18 +213,31 @@ function fractionalToDecimal(oddsStr) {
 }
 
 function splitMeetingHtmlIntoRaceChunks(html, sourceUrl) {
-  const timeHeaderRegex = /<h[12][^>]*>[\s\S]*?\b(?:[01]?\d|2[0-3]):[0-5]\d\b[\s\S]*?<\/h[12]>/gi;
+  const topText = decodeEntities(String(html || "").slice(0, 18000).replace(/<[^>]+>/g, " "));
+  let detectedCourse = "";
+  for (const c of UK_COURSES) {
+    const escaped = c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (new RegExp(`\\b${escaped}\\b`, "i").test(topText)) {
+      detectedCourse = c.replace(/\b\w/g, (ch) => ch.toUpperCase());
+      break;
+    }
+  }
+
+  const timeHeaderRegex = /<h[1-4][^>]*>[\s\S]*?\b(?:1[1-9]|2[0-3]):[0-5]\d\b[\s\S]*?<\/h[1-4]>/gi;
   const matches = [];
   let m;
   while ((m = timeHeaderRegex.exec(html)) !== null) {
-    matches.push({ index: m.index, text: m[0] });
+    matches.push({ index: m.index });
   }
-  if (matches.length <= 1) return [{ html, url: sourceUrl }];
+
+  const prefix = detectedCourse ? `<!-- COURSE:${detectedCourse} -->\n` : "";
+  if (matches.length <= 1) return [{ html: prefix + html, url: sourceUrl }];
+
   const chunks = [];
   for (let i = 0; i < matches.length; i++) {
-    const start = Math.max(0, matches[i].index - 400);
+    const start = Math.max(0, matches[i].index - 350);
     const end = i + 1 < matches.length ? matches[i + 1].index : html.length;
-    chunks.push({ html: html.slice(start, end), url: sourceUrl });
+    chunks.push({ html: prefix + html.slice(start, end), url: sourceUrl });
   }
   return chunks;
 }
@@ -332,9 +343,7 @@ function parseRunnerBlock(blockLines, forecastMap) {
   if (wMatch) {
     const st = parseInt(wMatch[1], 10);
     const lb = parseInt(wMatch[2], 10);
-    if (st >= 7 && st <= 13 && lb >= 0 && lb <= 13) {
-      weightLbs = st * 14 + lb;
-    }
+    if (st >= 7 && st <= 13 && lb >= 0 && lb <= 13) weightLbs = st * 14 + lb;
   }
 
   let daysSinceLastRun = null;
@@ -355,15 +364,10 @@ function parseRunnerBlock(blockLines, forecastMap) {
   if (foCol) postdataFo = foCol[1] === "X" ? "X" : foCol[1] === "?" ? "?" : "TICK";
 
   let runStyle = "Tracked Leaders";
-  if (/\b(?:led|front[- ]runner|prominent|make all|made all)\b/i.test(joined)) {
-    runStyle = "Led";
-  } else if (/\b(?:tracked leaders?|handy|close up|chased leaders?)\b/i.test(joined)) {
-    runStyle = "Tracked Leaders";
-  } else if (/\b(?:mid[- ]division|midfield)\b/i.test(joined)) {
-    runStyle = "Mid-Division";
-  } else if (/\b(?:held up|rear|patiently|slowly into stride)\b/i.test(joined)) {
-    runStyle = "Held Up";
-  }
+  if (/\b(?:led|front[- ]runner|prominent|make all|made all)\b/i.test(joined)) runStyle = "Led";
+  else if (/\b(?:tracked leaders?|handy|close up|chased leaders?)\b/i.test(joined)) runStyle = "Tracked Leaders";
+  else if (/\b(?:mid[- ]division|midfield)\b/i.test(joined)) runStyle = "Mid-Division";
+  else if (/\b(?:held up|rear|patiently|slowly into stride)\b/i.test(joined)) runStyle = "Held Up";
 
   const fc = forecastMap.get(horseName.toLowerCase()) || null;
   let oddsFrac = fc ? fc.fractional : null;
@@ -376,16 +380,12 @@ function parseRunnerBlock(blockLines, forecastMap) {
 
   const ltoFigureMatch = form.match(/([0-9PUFBDRO\-])\s*$/i);
   const ltoFigure = ltoFigureMatch ? ltoFigureMatch[1].toUpperCase() : "";
-
   const ltoClassMatch = joined.match(/\bLTO\s*Class\s*:?\s*([1-7])\b/i);
   const ltoClass = ltoClassMatch ? parseInt(ltoClassMatch[1], 10) : null;
-
   const ltoOrMatch = joined.match(/\bLTO\s*OR\s*:?\s*(\d{2,3})\b/i);
   const ltoOR = ltoOrMatch ? parseInt(ltoOrMatch[1], 10) : null;
-
   const ltoClaimMatch = joined.match(/\bLTO\s*Claim\s*:?\s*(\d)\b/i);
   const ltoClaim = ltoClaimMatch ? parseInt(ltoClaimMatch[1], 10) : 0;
-
   const ltoTypeMatch = joined.match(/\bLTO\s*Type\s*:?\s*(Handicap|Maiden|Novice|Bumper|Seller|Claimer|Listed|Graded|Group)\b/i);
   const ltoRaceType = ltoTypeMatch ? ltoTypeMatch[1] : "Handicap";
 
@@ -394,43 +394,13 @@ function parseRunnerBlock(blockLines, forecastMap) {
   const returningWinningJockey = /\b(?:Winning\s*jockey\s*returns|Jockey\s*won\s*on)\b/i.test(joined);
 
   return {
-    name: horseName,
-    isNonRunner,
-    saddleNo,
-    draw,
-    form,
-    ltoFigure,
-    ltoClass,
-    ltoOR,
-    ltoClaim,
-    ltoRaceType,
-    age,
-    sex,
-    weightLbs,
-    daysSinceLastRun,
-    or: orVal,
-    ts: tsVal,
-    rpr: rprVal,
-    adjTS,
-    adjRPR,
-    cd,
-    c,
-    d,
-    jockey,
-    jockeyClaim,
-    trainer,
-    trainerRTF,
-    postdataTr,
-    postdataFo,
-    runStyle,
-    provenGoing,
-    provenBreakForm,
-    returningWinningJockey,
-    oddsFrac,
-    oddsDec
+    name: horseName, isNonRunner, saddleNo, draw, form, ltoFigure, ltoClass, ltoOR,
+    ltoClaim, ltoRaceType, age, sex, weightLbs, daysSinceLastRun, or: orVal,
+    ts: tsVal, rpr: rprVal, adjTS, adjRPR, cd, c, d, jockey, jockeyClaim,
+    trainer, trainerRTF, postdataTr, postdataFo, runStyle, provenGoing,
+    provenBreakForm, returningWinningJockey, oddsFrac, oddsDec
   };
 }
-
 function parseSingleRaceChunk(html, url) {
   const lines = htmlToLines(html);
   const fullText = lines.join(" ");
@@ -441,10 +411,11 @@ function parseSingleRaceChunk(html, url) {
   const h1Match = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
   const h1Text = h1Match ? decodeEntities(h1Match[1].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim() : "";
 
+  const injectedCourse = html.match(/<!-- COURSE:([^>]+) -->/);
   const urlParts = new URL(url).pathname.split("/").filter(Boolean);
   const urlCourse = (urlParts[2] || "").replace(/-/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase());
 
-  let course = urlCourse;
+  let course = injectedCourse ? injectedCourse[1].trim() : urlCourse;
   for (const line of lines.slice(0, 30)) {
     const norm = normalizeCourse(line);
     if (UK_COURSES.has(norm)) {
@@ -512,7 +483,7 @@ function parseSingleRaceChunk(html, url) {
   const ratingAnchors = [];
   for (let i = 0; i < lines.length; i++) {
     if (/\b(?:OR|TS|RPR)\s*:?\s*(?:\d{2,3}|-)\b/i.test(lines[i]) || /^\d{2,3}\s*(?:OR|TS|RPR)\b/i.test(lines[i])) {
-      if (ratingAnchors.length === 0 || i - ratingAnchors[ratingAnchors.length - 1] > 5) {
+      if (ratingAnchors.length === 0 || i - ratingAnchors[ratingAnchors.length - 1] > 7) {
         ratingAnchors.push(i);
       }
     }
@@ -523,8 +494,8 @@ function parseSingleRaceChunk(html, url) {
 
   for (let a = 0; a < ratingAnchors.length; a++) {
     const idx = ratingAnchors[a];
-    const start = Math.max(0, idx - 12);
-    const end = Math.min(lines.length, idx + 12);
+    const start = Math.max(0, idx - 11);
+    const end = Math.min(lines.length, idx + 11);
     const runner = parseRunnerBlock(lines.slice(start, end), forecastMap);
     if (runner && !seenNames.has(runner.name.toLowerCase())) {
       seenNames.add(runner.name.toLowerCase());
@@ -533,38 +504,29 @@ function parseSingleRaceChunk(html, url) {
   }
 
   const declaredCountMatch = fullText.match(/\b(\d{1,2})\s+runners\b/i);
-const nonRunners = allRunners.filter((r) => r.isNonRunner);
-const activeRunners = allRunners.filter((r) => !r.isNonRunner);
-const declaredRunners = declaredCountMatch
-? Math.max(parseInt(declaredCountMatch[1], 10), allRunners.length)
-: allRunners.length;
-return {
-url,
-course,
-time,
-title: raceTitle,
-raceClass,
-isHandicap,
-isDivided,
-isMaresOnly,
-isNovice,
-code,
-distanceText,
-distanceFurlongs,
-going,
-declaredRunners,
-nonRunnersCount: nonRunners.length,
-runners: activeRunners
-};
+  const nonRunners = allRunners.filter((r) => r.isNonRunner);
+  const activeRunners = allRunners.filter((r) => !r.isNonRunner);
+  const declaredRunners = declaredCountMatch
+    ? Math.max(parseInt(declaredCountMatch[1], 10), allRunners.length)
+    : allRunners.length;
+
+  return {
+    url, course, time, title: raceTitle, raceClass, isHandicap, isDivided,
+    isMaresOnly, isNovice, code, distanceText, distanceFurlongs, going,
+    declaredRunners, nonRunnersCount: nonRunners.length, runners: activeRunners
+  };
 }
 function evaluateV13Race(race, dateISO) {
   if (!UK_COURSES.has(normalizeCourse(race.course))) return null;
   if (!race.isHandicap) return null;
   if (!race.raceClass || race.raceClass < 2 || race.raceClass > 4) return null;
 
-  if (race.isDivided) return null;
-  if (race.isMaresOnly) return null;
-  if (race.isNovice) return null;
+  console.log(`\n[V13 Audit] ${race.course} ${race.time} — ${race.title} (Class ${race.raceClass}, ${race.code}, ${race.distanceText}, Going: ${race.going}, Active: ${race.runners.length}/${race.declaredRunners})`);
+
+  if (race.isDivided || race.isMaresOnly || race.isNovice) {
+    console.log(`  -> Skipped race: divided=${race.isDivided}, mares=${race.isMaresOnly}, novice=${race.isNovice}`);
+    return null;
+  }
 
   const fieldSize = race.runners.length;
   if (fieldSize < 5) return null;
@@ -572,100 +534,74 @@ function evaluateV13Race(race, dateISO) {
   const f = race.distanceFurlongs;
   const month = getUKMonth(dateISO);
 
-  if (race.code === "AW" && f !== null && f <= 6.5 && fieldSize > 10) {
-    return null;
-  }
+  if (race.code === "AW" && f !== null && f <= 6.5 && fieldSize > 10) return null;
 
   let isOver2m5fChase = false;
   if (f !== null) {
-    if (race.code === "Flat") {
-      if (f < 7 || f > 16) return null;
-    } else if (race.code === "AW") {
-      if (f < 5 || f > 16) return null;
-    } else if (race.code === "Hurdle") {
-      if (f < 15.5 || f > 21.2) return null;
-    } else if (race.code === "Chase") {
+    if (race.code === "Flat" && (f < 7 || f > 16)) return null;
+    if (race.code === "AW" && (f < 5 || f > 16)) return null;
+    if (race.code === "Hurdle" && (f < 15.5 || f > 21.2)) {
+      console.log(`  -> Skipped hurdle distance: ${f}f (outside 15.5f–21.2f)`);
+      return null;
+    }
+    if (race.code === "Chase") {
       if (f < 15.5 || f > 28.5) return null;
       if (f > 21.2) isOver2m5fChase = true;
     }
   }
 
   const surviving = race.runners.filter((r) => {
-    if (r.sex === "f" || r.sex === "m") return false;
-    if (r.ltoRaceType && !/handicap/i.test(r.ltoRaceType)) return false;
-
-    if (r.ltoClass !== null && race.raceClass !== null) {
-      const classJump = r.ltoClass - race.raceClass;
-      if (classJump >= 2) return false;
-    }
-
-    if (r.ltoFigure && /^[PUFBDRO0\-]$/.test(r.ltoFigure)) return false;
-    if (/11/.test(r.form)) return false;
+    const reasons = [];
+    if (r.sex === "f" || r.sex === "m") reasons.push(`sex=${r.sex}`);
+    if (r.ltoRaceType && !/handicap/i.test(r.ltoRaceType)) reasons.push(`ltoType=${r.ltoRaceType}`);
+    if (r.ltoClass !== null && r.ltoClass - race.raceClass >= 2) reasons.push(`classJump=${r.ltoClass}->${race.raceClass}`);
+    if (r.ltoFigure && /^[PUFBDRO0\-]$/.test(r.ltoFigure)) reasons.push(`ltoFig=${r.ltoFigure}`);
+    if (/11/.test(r.form)) reasons.push(`hatTrick=${r.form}`);
 
     if (r.or > 0 && r.ltoOR !== null && r.ltoOR > 0) {
       const netWeightShift = (r.or - r.ltoOR) + ((r.ltoClaim || 0) - (r.jockeyClaim || 0));
       r.netWeightShift = netWeightShift;
       const steppingUp1Class = r.ltoClass !== null && r.ltoClass - race.raceClass === 1;
-      if (r.ltoFigure === "1") {
-        if (steppingUp1Class && netWeightShift > 6) return false;
-        if (netWeightShift >= 8) return false;
+      if (r.ltoFigure === "1" && (netWeightShift >= 8 || (steppingUp1Class && netWeightShift > 6))) {
+        reasons.push(`weightHike=+${netWeightShift}lb`);
       }
-      if (steppingUp1Class && netWeightShift > 6) return false;
     } else {
       r.netWeightShift = 0;
     }
 
-    if (!r.provenGoing) return false;
-
+    if (!r.provenGoing) reasons.push("unprovenGoing");
     if (r.daysSinceLastRun !== null) {
       const limit = race.code === "Flat" || race.code === "AW" ? 60 : 90;
-      if (r.daysSinceLastRun >= limit && !r.provenBreakForm) return false;
+      if (r.daysSinceLastRun >= limit && !r.provenBreakForm) reasons.push(`layoff=${r.daysSinceLastRun}d`);
     }
 
     if (r.age !== null) {
-      if (race.code === "Flat") {
-        if (r.age >= 7) return false;
-        if (r.age === 3 && (month < 7 || month > 10)) return false;
-        if (f !== null && f < 8 && r.age !== 4) return false;
-        if (f !== null && f >= 14 && (r.age < 4 || r.age > 5 || !(r.cd || (r.c && r.d)))) return false;
-      } else if (race.code === "AW") {
-        if (r.age >= 8) return false;
-        if (r.age === 3 && month >= 1 && month <= 3) return false;
-        if (r.age === 6 && f !== null && f > 10.5) return false;
-        if (f !== null && f >= 14 && (r.age < 4 || r.age > 5 || !(r.cd || (r.c && r.d)))) return false;
-      } else if (race.code === "Hurdle") {
-        if (r.age >= 9 || r.age < 5) return false;
-        if (r.age === 5 && !r.form) return false;
-      } else if (race.code === "Chase") {
-        if (r.age >= 10) return false;
-        if (r.age === 5 && month >= 2) return false;
-        if (!isOver2m5fChase && (r.age < 6 || r.age > 8)) return false;
-        if (isOver2m5fChase && (r.age < 7 || r.age > 9)) return false;
-      }
+      if (race.code === "Flat" && r.age >= 7) reasons.push(`age=${r.age}`);
+      if (race.code === "AW" && r.age >= 8) reasons.push(`age=${r.age}`);
+      if (race.code === "Hurdle" && (r.age >= 9 || r.age < 5)) reasons.push(`age=${r.age}`);
+      if (race.code === "Chase" && (r.age >= 10 || (r.age === 5 && month >= 2))) reasons.push(`age=${r.age}`);
     }
 
-    if (isOver2m5fChase) {
-      if (!r.cd) return false;
-      if (!r.oddsDec || r.oddsDec <= 3.5) return false;
-    }
-
-    if (r.postdataTr === "X" && !r.cd) return false;
+    if (isOver2m5fChase && (!r.cd || !r.oddsDec || r.oddsDec <= 3.5)) reasons.push("over2m5fChaseRule");
+    if (r.postdataTr === "X" && !r.cd) reasons.push("postdataTr=X");
 
     if (r.oddsDec !== null) {
-      if (r.oddsDec < 3.25) return false;
-      if (r.oddsDec > 26.0) return false;
-      if (race.code === "Hurdle" && fieldSize >= 12 && r.oddsDec >= 15.0) return false;
+      if (r.oddsDec < 3.25) reasons.push(`odds<9/4(${r.oddsFrac})`);
+      if (r.oddsDec > 26.0) reasons.push(`odds>25/1(${r.oddsFrac})`);
+      if (race.code === "Hurdle" && fieldSize >= 12 && r.oddsDec >= 15.0) reasons.push(`12+hurdle14/1+(${r.oddsFrac})`);
     }
 
     const isProminent = r.runStyle === "Led" || r.runStyle === "Tracked Leaders";
-    if (race.code === "Flat" && fieldSize >= 9 && !isProminent) return false;
-    if (race.code === "AW") {
-      if (f !== null && f <= 7.5 && !isProminent) return false;
-      if (fieldSize >= 9 && !isProminent) return false;
-    }
-    if (race.code === "Hurdle" && fieldSize >= 12 && !isProminent) return false;
-    if (race.code === "Chase" && fieldSize >= 9 && !isProminent) return false;
+    if (race.code === "Flat" && fieldSize >= 9 && !isProminent) reasons.push(`pace=${r.runStyle}`);
+    if (race.code === "AW" && ((f !== null && f <= 7.5) || fieldSize >= 9) && !isProminent) reasons.push(`pace=${r.runStyle}`);
+    if (race.code === "Hurdle" && fieldSize >= 12 && !isProminent) reasons.push(`pace=${r.runStyle}`);
+    if (race.code === "Chase" && fieldSize >= 9 && !isProminent) reasons.push(`pace=${r.runStyle}`);
 
+    if (reasons.length > 0) {
+      console.log(`  [OUT] ${r.name} (OR:${r.or} TS:${r.adjTS} RPR:${r.adjRPR} CD:${r.cd} Odds:${r.oddsFrac || "-"}) -> ${reasons.join(", ")}`);
+      return false;
+    }
+    console.log(`  [IN]  ${r.name} (OR:${r.or} TS:${r.adjTS} RPR:${r.adjRPR} CD:${r.cd} Odds:${r.oddsFrac || "-"})`);
     return true;
   });
 
@@ -673,75 +609,49 @@ function evaluateV13Race(race, dateISO) {
 
   const tsValues = [...new Set(race.runners.map((r) => r.adjTS).filter((v) => v > 0))].sort((a, b) => b - a);
   const rprValues = [...new Set(race.runners.map((r) => r.adjRPR).filter((v) => v > 0))].sort((a, b) => b - a);
-
   if (tsValues.length === 0 || rprValues.length === 0) return null;
 
   const top2TsCut = tsValues[Math.min(1, tsValues.length - 1)];
   const top3RprCut = rprValues[Math.min(2, rprValues.length - 1)];
-
   const top2TsCount = race.runners.filter((r) => r.adjTS >= top2TsCut).length;
   const top3RprCount = race.runners.filter((r) => r.adjRPR >= top3RprCut).length;
 
-  if (top2TsCount > 4 || top3RprCount > 5) return null;
+  if (top2TsCount > 4 || top3RprCount > 5) {
+    console.log(`  -> Stop Rule triggered: top2TsCount=${top2TsCount}, top3RprCount=${top3RprCount}`);
+    return null;
+  }
 
   const soleLeaderCount = race.runners.filter((r) => r.runStyle === "Led").length;
-
   const graded = [];
+
   for (const r of surviving) {
     if (r.postdataFo === "X") continue;
-
     const tsTier = r.adjTS === tsValues[0] ? 1 : r.adjTS >= top2TsCut ? 2 : 99;
-    const rprTier =
-      r.adjRPR === rprValues[0] ? 1 :
-      rprValues[1] && r.adjRPR === rprValues[1] ? 2 :
-      r.adjRPR >= top3RprCut ? 3 : 99;
-
+    const rprTier = r.adjRPR === rprValues[0] ? 1 : rprValues[1] && r.adjRPR === rprValues[1] ? 2 : r.adjRPR >= top3RprCut ? 3 : 99;
     const hitsTop2TS = tsTier <= 2;
     const hitsTop3RPR = rprTier <= 3;
-
     if (!hitsTop2TS && !hitsTop3RPR) continue;
 
     const triggers = [];
-    const hasTriggerA =
-      (r.runStyle === "Led" && soleLeaderCount === 1) ||
-      (r.runStyle === "Tracked Leaders" && soleLeaderCount === 2);
+    const hasTriggerA = (r.runStyle === "Led" && soleLeaderCount === 1) || (r.runStyle === "Tracked Leaders" && soleLeaderCount === 2);
     if (hasTriggerA) triggers.push("Trigger A (Pace Edge)");
-
     const hasTriggerB = Boolean(r.cd || (r.c && r.d));
     if (hasTriggerB) triggers.push("Trigger B (Proven CD / C+D)");
-
-    const hasTriggerC = Boolean(r.returningWinningJockey || r.jockeyClaim >= 3);
-    if (hasTriggerC) triggers.push("Trigger C (Jockey Continuity / Claim Offset)");
-
-    const hasTriggerD = r.ltoClass !== null && r.ltoClass <= race.raceClass;
-    if (hasTriggerD) triggers.push("Trigger D (Class Drop / Same Class)");
-
-    const hasTriggerE = /staying on|ran on|strong finish/i.test(r.form);
-    if (hasTriggerE) triggers.push("Trigger E (Distance Step-Up)");
-
-    const hasTriggerF = r.postdataTr === "TICK" || (r.trainerRTF !== null && r.trainerRTF >= 50);
-    if (hasTriggerF) triggers.push("Trigger F (Hot Stable)");
+    if (r.returningWinningJockey || r.jockeyClaim >= 3) triggers.push("Trigger C (Jockey/Claim)");
+    if (r.ltoClass !== null && r.ltoClass <= race.raceClass) triggers.push("Trigger D (Class Drop/Same)");
+    if (/staying on|ran on|strong finish/i.test(r.form)) triggers.push("Trigger E (Step-Up)");
+    if (r.postdataTr === "TICK" || (r.trainerRTF !== null && r.trainerRTF >= 50)) triggers.push("Trigger F (Hot Stable)");
 
     let grade = null;
-    if (hitsTop2TS && hitsTop3RPR && triggers.length >= 3 && (hasTriggerB || hasTriggerA)) {
-      grade = "GOLD";
-    } else if ((hitsTop2TS || hitsTop3RPR) && triggers.length >= 2) {
-      grade = "SILVER";
-    }
+    if (hitsTop2TS && hitsTop3RPR && triggers.length >= 3 && (hasTriggerB || hasTriggerA)) grade = "GOLD";
+    else if ((hitsTop2TS || hitsTop3RPR) && triggers.length >= 2) grade = "SILVER";
 
+    console.log(`  [TIER] ${r.name}: TS_Tier=${tsTier} RPR_Tier=${rprTier} Triggers=${triggers.length} (${triggers.join(", ")}) -> Grade=${grade || "NONE"}`);
     if (!grade) continue;
 
     const staking = computeV13Staking(r, grade, race);
     if (!staking) continue;
-
-    graded.push({
-      runner: r,
-      grade,
-      tsTier,
-      rprTier,
-      triggers,
-      staking
-    });
+    graded.push({ runner: r, grade, tsTier, rprTier, triggers, staking });
   }
 
   if (graded.length === 0) return null;
@@ -753,15 +663,10 @@ function evaluateV13Race(race, dateISO) {
     if (aClassAdv !== bClassAdv) return aClassAdv - bClassAdv;
     if (a.tsTier !== b.tsTier) return a.tsTier - b.tsTier;
     if (a.rprTier !== b.rprTier) return a.rprTier - b.rprTier;
-    const aCdScore = a.runner.cd ? 2 : a.runner.d ? 1 : 0;
-    const bCdScore = b.runner.cd ? 2 : b.runner.d ? 1 : 0;
-    return bCdScore - aCdScore;
+    return (b.runner.cd ? 2 : b.runner.d ? 1 : 0) - (a.runner.cd ? 2 : a.runner.d ? 1 : 0);
   });
 
-  return {
-    race,
-    selection: graded[0]
-  };
+  return { race, selection: graded[0] };
 }
 
 function computeV13Staking(runner, grade, race) {
