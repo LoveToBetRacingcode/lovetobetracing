@@ -4,11 +4,11 @@
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import { chromium } from "playwright";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const SCRAPER_API_KEY = process.env.SCRAPER_API_KEY;
 const RP_COOKIE = process.env.RP_COOKIE || "";
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
 const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
@@ -82,44 +82,120 @@ function normalizeCourse(name) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+let _browser = null;
+let _context = null;
+
+function parseCookieHeader(rawCookie) {
+  if (!rawCookie || typeof rawCookie !== "string") return [];
+  return rawCookie
+    .split(";")
+    .map((pair) => pair.trim())
+    .filter(Boolean)
+    .map((pair) => {
+      const eqIdx = pair.indexOf("=");
+      if (eqIdx === -1) return null;
+      const name = pair.slice(0, eqIdx).trim();
+      const value = pair.slice(eqIdx + 1).trim();
+      if (!name) return null;
+      return {
+        name,
+        value,
+        domain: ".racingpost.com",
+        path: "/",
+        httpOnly: false,
+        secure: true,
+        sameSite: "Lax"
+      };
+    })
+    .filter(Boolean);
+}
+
+async function getPlaywrightContext() {
+  if (_context) return _context;
+
+  _browser = await chromium.launch({
+    headless: true,
+    args: [
+      "--no-sandbox",
+      "--disable-setuid-sandbox",
+      "--disable-dev-shm-usage",
+      "--disable-blink-features=AutomationControlled"
+    ]
+  });
+
+  _context = await _browser.newContext({
+    userAgent:
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+    viewport: { width: 1440, height: 900 },
+    locale: "en-GB",
+    timezoneId: "Europe/London"
+  });
+
+  const cookies = parseCookieHeader(RP_COOKIE);
+  if (cookies.length > 0) {
+    await _context.addCookies(cookies);
+    console.log(`[Playwright] Injected ${cookies.length} Racing Post session cookies.`);
+  } else {
+    console.warn("[Playwright] WARNING: RP_COOKIE is empty — Postdata & Adjusted ratings may be hidden.");
+  }
+
+  await _context.route("**/*", (route) => {
+    const type = route.request().resourceType();
+    if (["image", "media", "font"].includes(type)) {
+      return route.abort();
+    }
+    return route.continue();
+  });
+
+  return _context;
+}
+
 async function fetchViaScraperAPI(targetUrl) {
-  if (!SCRAPER_API_KEY) throw new Error("Missing SCRAPER_API_KEY");
-  const apiUrl = new URL("https://scraperapi.com");
-  apiUrl.searchParams.set("api_key", SCRAPER_API_KEY);
-  apiUrl.searchParams.set("url", targetUrl);
-  apiUrl.searchParams.set("country_code", "uk");
-  apiUrl.searchParams.set("render", "true");
-  if (RP_COOKIE) apiUrl.searchParams.set("keep_headers", "true");
-
-  const headers = {
-    Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-    "Accept-Language": "en-GB,en;q=0.9"
-  };
-  if (RP_COOKIE) headers["Cookie"] = RP_COOKIE;
-
+  const context = await getPlaywrightContext();
   let lastErr = null;
+
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+    const page = await context.newPage();
     try {
-      const res = await fetch(apiUrl.toString(), { method: "GET", headers });
-      if (res.status === 403 || res.status === 429 || res.status >= 500) {
-        lastErr = new Error(`HTTP ${res.status} on ${targetUrl}`);
-        await sleep(2000 * attempt);
-        continue;
+      await page.goto(targetUrl, {
+        waitUntil: "domcontentloaded",
+        timeout: 45000
+      });
+
+      const acceptBtn = page.locator("#onetrust-accept-btn-handler");
+      if (await acceptBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
+        await acceptBtn.click().catch(() => {});
       }
-      if (!res.ok) throw new Error(`HTTP ${res.status} on ${targetUrl}`);
-      const html = await res.text();
-      if (!html || html.length < 1000) {
-        lastErr = new Error(`Short HTML (${html ? html.length : 0} bytes)`);
-        await sleep(2000 * attempt);
-        continue;
+
+      await page.waitForTimeout(2500);
+
+      const html = await page.content();
+      if (!html || html.length < 5000) {
+        throw new Error(`Short HTML (${html ? html.length : 0} bytes) on ${targetUrl}`);
       }
+
       return html;
     } catch (err) {
       lastErr = err;
-      if (attempt < MAX_RETRIES) await sleep(2000 * attempt);
+      console.warn(`[Playwright] Attempt ${attempt} failed for ${targetUrl}: ${err.message}`);
+      if (attempt < MAX_RETRIES) await new Promise((res) => setTimeout(res, 2000 * attempt));
+    } finally {
+      await page.close().catch(() => {});
     }
   }
+
   throw lastErr || new Error(`Failed fetching ${targetUrl}`);
+}
+
+async function closePlaywright() {
+  if (_context) {
+    await _context.close().catch(() => {});
+    _context = null;
+  }
+  if (_browser) {
+    await _browser.close().catch(() => {});
+    _browser = null;
+  }
 }
 
 async function mapWithStaggeredConcurrency(items, concurrency, staggerMs, fn) {
@@ -936,7 +1012,11 @@ async function main() {
   }, null, 2));
 }
 
-main().catch((err) => {
-  console.error("Fatal error:", err);
-  process.exit(1);
-});
+main()
+  .catch((err) => {
+    console.error("Fatal error:", err);
+    process.exitCode = 1;
+  })
+  .finally(async () => {
+    await closePlaywright();
+  });
