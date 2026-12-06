@@ -23,6 +23,8 @@ jobs:
       - name: Run daily selections script
         run: node scripts/run-selections.js
         env:
+          LOCAL_HTML_FILE: Huntingdon Racecard & Runners _ Sun 6th December.html
+          DRY_RUN: "true"
           SCRAPER_API_KEY: ${{ secrets.SCRAPER_API_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
