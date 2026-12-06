@@ -670,11 +670,18 @@ function evaluateV13Race(race, dateISO) {
       continue;
     }
 
-    const triggers = [];
+       const triggers = [];
     const hasTriggerA = (r.runStyle === "Led" && soleLeaderCount === 1) || (r.runStyle === "Tracked Leaders" && soleLeaderCount === 2);
     if (hasTriggerA) triggers.push("Trigger A (Pace Edge)");
-    const hasTriggerB = Boolean(r.cd || (r.c && r.d));
-    if (hasTriggerB) triggers.push("Trigger B (Proven CD / C+D)");
+    const hasTriggerB = Boolean(r.cd || r.d || r.c);
+    if (hasTriggerB) {
+      triggers.push(r.cd || (r.c && r.d) ? "Trigger B (Proven CD / C+D)" : r.d ? "Trigger B (Distance Winner)" : "Trigger B (Course Winner)");
+    }
+    if (r.returningWinningJockey || r.jockeyClaim >= 3) triggers.push("Trigger C (Jockey/Claim)");
+    if ((r.ltoClass !== null && r.ltoClass <= race.raceClass) || (r.ltoClass === null && r.or > 0)) {
+      triggers.push(r.ltoClass !== null && r.ltoClass < race.raceClass ? "Trigger D (Class Drop)" : "Trigger D (Same Class / Handicapper)");
+    }
+
     if (r.returningWinningJockey || r.jockeyClaim >= 3) triggers.push("Trigger C (Jockey/Claim)");
     if ((r.ltoClass !== null && r.ltoClass <= race.raceClass) || (r.ltoClass === null && r.or > 0)) {
       triggers.push("Trigger D (Class Drop/Same)");
