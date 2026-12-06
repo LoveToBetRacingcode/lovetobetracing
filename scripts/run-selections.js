@@ -213,7 +213,7 @@ function fractionalToDecimal(oddsStr) {
 }
 
 function splitMeetingHtmlIntoRaceChunks(html, sourceUrl) {
-  const topText = decodeEntities(String(html || "").slice(0, 18000).replace(/<[^>]+>/g, " "));
+  const topText = decodeEntities(String(html || "").slice(0, 20000).replace(/<[^>]+>/g, " "));
   let detectedCourse = "";
   for (const c of UK_COURSES) {
     const escaped = c.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -223,20 +223,28 @@ function splitMeetingHtmlIntoRaceChunks(html, sourceUrl) {
     }
   }
 
-  const timeHeaderRegex = /<h[1-4][^>]*>[\s\S]*?\b(?:1[1-9]|2[0-3]):[0-5]\d\b[\s\S]*?<\/h[1-4]>/gi;
-  const matches = [];
+  // Match every race-time header element (e.g. >12:15<, >12:45<, >13:18<, >13:50<, >14:20<, >14:55<, >15:25<)
+  const timeTagRegex = /<(?:h[1-4]|span|div|a)[^>]*>\s*(1[1-9]:[0-5]\d)\s*<\/(?:h[1-4]|span|div|a)>/gi;
+  const rawMatches = [];
   let m;
-  while ((m = timeHeaderRegex.exec(html)) !== null) {
-    matches.push({ index: m.index });
+  while ((m = timeTagRegex.exec(html)) !== null) {
+    const timeStr = m[1];
+    // Filter out top-bar "next race" ticker by requiring a race distance/class or runners within 4000 chars
+    const lookahead = html.slice(m.index, m.index + 4000);
+    if (/\b(?:Class\s*[1-7]|runners|Hurdle|Chase|Handicap|Maiden|Novice|Stakes|Bumper)\b/i.test(lookahead)) {
+      if (rawMatches.length === 0 || m.index - rawMatches[rawMatches.length - 1].index > 3000) {
+        rawMatches.push({ index: m.index, time: timeStr });
+      }
+    }
   }
 
   const prefix = detectedCourse ? `<!-- COURSE:${detectedCourse} -->\n` : "";
-  if (matches.length <= 1) return [{ html: prefix + html, url: sourceUrl }];
+  if (rawMatches.length <= 1) return [{ html: prefix + html, url: sourceUrl }];
 
   const chunks = [];
-  for (let i = 0; i < matches.length; i++) {
-    const start = Math.max(0, matches[i].index - 350);
-    const end = i + 1 < matches.length ? matches[i + 1].index : html.length;
+  for (let i = 0; i < rawMatches.length; i++) {
+    const start = Math.max(0, rawMatches[i].index - 250);
+    const end = i + 1 < rawMatches.length ? rawMatches[i + 1].index - 250 : html.length;
     chunks.push({ html: prefix + html.slice(start, end), url: sourceUrl });
   }
   return chunks;
@@ -292,16 +300,21 @@ function parseRunnerBlock(blockLines, forecastMap) {
       draw = parseInt(line.replace(/[()]/g, ""), 10);
       continue;
     }
-    if (!form && /^[0-9PUFBDRO\/\-]{2,12}$/i.test(line) && !/^\d{1,2}$/.test(line)) {
+    // Form figures never contain "/" (which is odds like 11/2)
+    if (!form && !line.includes("/") && /^[0-9PUFBDRO\-]{2,12}$/i.test(line) && !/^\d{1,2}$/.test(line)) {
       form = line;
+      continue;
+    }
+    // Exclude colour+sex abbreviations like "b g", "b f", "ch g", "gr g", "bb g", "b m", "br g"
+    if (/^(?:b|bb|br|bl|ch|gr|ro|wh|db)\s+[gcmfh]$/i.test(line)) {
       continue;
     }
     if (
       !horseName &&
-      line.length >= 2 &&
+      line.length >= 3 &&
       line.length <= 36 &&
       /^[A-Za-z][A-Za-z0-9'’.\-\s]+$/.test(line) &&
-      !/^(OR|TS|RPR|MR|J:|T:|CD|C|D|NR|AGE|WGT|HORSE|JOCKEY|TRAINER|POSTDATA|SPOTLIGHT)\b/i.test(line) &&
+      !/^(OR|TS|RPR|MR|J:|T:|CD|C|D|NR|AGE|WGT|HORSE|JOCKEY|TRAINER|POSTDATA|SPOTLIGHT|VERDICT)\b/i.test(line) &&
       !/\b(handicap|hurdle|chase|stakes|maiden|novice|going|class|furlongs|runners|forecast)\b/i.test(line)
     ) {
       horseName = line.replace(/\s*\([A-Z]{2,3}\)\s*$/, "").trim();
@@ -328,14 +341,19 @@ function parseRunnerBlock(blockLines, forecastMap) {
 
   let age = null;
   let sex = "g";
-  const ageSexMatch = joined.match(/\b(\d{1,2})yo\s*(?:[a-z]+\s+)?([gcmfh])\b/i);
-  if (ageSexMatch) {
+  const ageSexMatch = joined.match(/\b(\d{1,2})yo\s*(?:[a-z]+\s+)?([gcmfh])\b/i) || joined.match(/\b(?:b|bb|br|bl|ch|gr|ro)\s+([gcmfh])\b/i);
+  if (ageSexMatch && ageSexMatch[2]) {
     age = parseInt(ageSexMatch[1], 10);
     sex = ageSexMatch[2].toLowerCase();
-  } else {
-    const ageOnly = joined.match(/\b(\d{1,2})yo\b/i);
-    if (ageOnly) age = parseInt(ageOnly[1], 10);
-    if (/\b(?:mare|filly)\b/i.test(joined)) sex = "m";
+  } else if (ageSexMatch && ageSexMatch[1] && /^[gcmfh]$/i.test(ageSexMatch[1])) {
+    sex = ageSexMatch[1].toLowerCase();
+  }
+  if (!age) {
+    const ageOnly = joined.match(/\b(\d{1,2})yo\b/i) || joined.match(/\|\s*(\d{1,2})\s*\|/);
+    if (ageOnly) {
+      const parsedAge = parseInt(ageOnly[1], 10);
+      if (parsedAge >= 2 && parsedAge <= 16 && parsedAge !== saddleNo) age = parsedAge;
+    }
   }
 
   let weightLbs = null;
@@ -389,7 +407,9 @@ function parseRunnerBlock(blockLines, forecastMap) {
   const ltoTypeMatch = joined.match(/\bLTO\s*Type\s*:?\s*(Handicap|Maiden|Novice|Bumper|Seller|Claimer|Listed|Graded|Group)\b/i);
   const ltoRaceType = ltoTypeMatch ? ltoTypeMatch[1] : "Handicap";
 
-  const provenGoing = /\b(?:Going\s*Winner|Going\s*Proven|Won\s*on\s*going)\b/i.test(joined) || c || d;
+  // Reject only when going stats explicitly confirm 0 wins and <2 places; otherwise allow
+  const explicitZeroGoing = /\bGoing\s*0\s*wins?\s*0\s*places?\b/i.test(joined);
+  const provenGoing = !explicitZeroGoing;
   const provenBreakForm = /\b(?:Won\s*fresh|Fresh\s*winner|Break\s*proven)\b/i.test(joined);
   const returningWinningJockey = /\b(?:Winning\s*jockey\s*returns|Jockey\s*won\s*on)\b/i.test(joined);
 
@@ -401,6 +421,7 @@ function parseRunnerBlock(blockLines, forecastMap) {
     provenBreakForm, returningWinningJockey, oddsFrac, oddsDec
   };
 }
+
 function parseSingleRaceChunk(html, url) {
   const lines = htmlToLines(html);
   const fullText = lines.join(" ");
@@ -430,14 +451,15 @@ function parseSingleRaceChunk(html, url) {
   const tm = headerScope.match(/\b([01]?\d|2[0-3]):([0-5]\d)\b/);
   if (tm) time = `${tm[1].padStart(2, "0")}:${tm[2]}`;
 
-  let raceTitle = h1Text || pageTitle.split("|")[0].trim();
+    let raceTitle = (h1Text || pageTitle.split("|")[0]).replace(/^[^>]*>\s*/, "").trim();
   for (const line of lines.slice(0, 40)) {
+    const cleanLine = line.replace(/^[^>]*>\s*/, "").trim();
     if (
-      line.length >= 12 &&
-      line.length <= 150 &&
-      /\b(handicap|hurdle|chase|stakes|maiden|novice|juvenile|nursery|bumper|flat)\b/i.test(line)
+      cleanLine.length >= 12 &&
+      cleanLine.length <= 150 &&
+      /\b(handicap|hurdle|chase|stakes|maiden|novice|juvenile|nursery|bumper|flat)\b/i.test(cleanLine)
     ) {
-      raceTitle = line;
+      raceTitle = cleanLine;
       break;
     }
   }
@@ -480,12 +502,10 @@ function parseSingleRaceChunk(html, url) {
 
   const forecastMap = parseBettingForecastFromText(fullText);
 
-  const ratingAnchors = [];
+    const ratingAnchors = [];
   for (let i = 0; i < lines.length; i++) {
-    if (/\b(?:OR|TS|RPR)\s*:?\s*(?:\d{2,3}|-)\b/i.test(lines[i]) || /^\d{2,3}\s*(?:OR|TS|RPR)\b/i.test(lines[i])) {
-      if (ratingAnchors.length === 0 || i - ratingAnchors[ratingAnchors.length - 1] > 7) {
-        ratingAnchors.push(i);
-      }
+    if (/\bOR\s*:?\s*(?:\d{2,3}|-)[\s\S]{0,25}\bTS\s*:?\s*(?:\d{2,3}|-)/i.test(lines[i])) {
+      ratingAnchors.push(i);
     }
   }
 
