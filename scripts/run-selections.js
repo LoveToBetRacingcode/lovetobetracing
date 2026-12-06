@@ -314,7 +314,7 @@ function parseRunnerBlock(blockLines, forecastMap) {
       line.length >= 3 &&
       line.length <= 36 &&
       /^[A-Za-z][A-Za-z0-9'’.\-\s]+$/.test(line) &&
-      !/^(OR|TS|RPR|MR|J:|T:|CD|C|D|NR|AGE|WGT|HORSE|JOCKEY|TRAINER|POSTDATA|SPOTLIGHT|VERDICT)\b/i.test(line) &&
+      !/^(OR|TS|RPR|MR|J:|T:|CD|C|D|NR|AGE|WGT|ST\s*LB|HORSE|JOCKEY|TRAINER|POSTDATA|SPOTLIGHT|VERDICT)\b/i.test(line) &&
       !/\b(handicap|hurdle|chase|stakes|maiden|novice|going|class|furlongs|runners|forecast)\b/i.test(line)
     ) {
       horseName = line.replace(/\s*\([A-Z]{2,3}\)\s*$/, "").trim();
@@ -502,10 +502,13 @@ function parseSingleRaceChunk(html, url) {
 
   const forecastMap = parseBettingForecastFromText(fullText);
 
-    const ratingAnchors = [];
+      const ratingAnchors = [];
   for (let i = 0; i < lines.length; i++) {
-    if (/\bOR\s*:?\s*(?:\d{2,3}|-)[\s\S]{0,25}\bTS\s*:?\s*(?:\d{2,3}|-)/i.test(lines[i])) {
-      ratingAnchors.push(i);
+    const window4 = lines.slice(i, i + 4).join(" ");
+    if (/\bOR\s*:?\s*(?:\d{2,3}|-)\b[\s\S]{0,40}\bTS\s*:?\s*(?:\d{2,3}|-)\b/i.test(window4)) {
+      if (ratingAnchors.length === 0 || i - ratingAnchors[ratingAnchors.length - 1] > 6) {
+        ratingAnchors.push(i);
+      }
     }
   }
 
