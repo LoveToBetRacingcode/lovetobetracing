@@ -1,8 +1,5 @@
-import os
-
-code = r'''// scripts/run-selections.js
+// scripts/run-selections.js
 // Love To Bet (lovetobetracing.com) — Class 2–4 Handicap System (V13 — Final Master Edition)
-// Supports zero-credit offline HTML testing (LOCAL_HTML_FILE) + authenticated RP_COOKIE all-races fetching
 
 import fs from "fs";
 import path from "path";
@@ -10,10 +7,6 @@ import { fileURLToPath } from "url";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-
-// ============================================================================
-// 1. ENVIRONMENT & CONFIGURATION
-// ============================================================================
 
 const SCRAPER_API_KEY = process.env.SCRAPER_API_KEY;
 const RP_COOKIE = process.env.RP_COOKIE || "";
@@ -29,7 +22,6 @@ const FETCH_CONCURRENCY = 2;
 const FETCH_STAGGER_MS = 900;
 const MAX_RETRIES = 3;
 
-// UK Courses ONLY (V13 Overview: UK Class 2 to Class 4 Handicaps ONLY)
 const UK_COURSES = new Set([
   "aintree", "ascot", "ayr", "bangor-on-dee", "bangor", "bath", "beverley",
   "brighton", "carlisle", "cartmel", "catterick", "chelmsford", "chelmsford city",
@@ -88,33 +80,24 @@ function normalizeCourse(name) {
     .trim();
 }
 
-// ============================================================================
-// 2. SCRAPERAPI + RP_COOKIE AUTHENTICATED FETCHER (CREDIT-EFFICIENT)
-// ============================================================================
-
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function fetchViaScraperAPI(targetUrl) {
   if (!SCRAPER_API_KEY) {
     throw new Error("Missing SCRAPER_API_KEY environment variable");
   }
-
-  const apiUrl = new URL("https://api.scraperapi.com/");
+  const apiUrl = new URL("https://scraperapi.com");
   apiUrl.searchParams.set("api_key", SCRAPER_API_KEY);
   apiUrl.searchParams.set("url", targetUrl);
   apiUrl.searchParams.set("country_code", "uk");
   apiUrl.searchParams.set("render", "true");
-  if (RP_COOKIE) {
-    apiUrl.searchParams.set("keep_headers", "true");
-  }
+  if (RP_COOKIE) apiUrl.searchParams.set("keep_headers", "true");
 
   const headers = {
     Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
     "Accept-Language": "en-GB,en;q=0.9"
   };
-  if (RP_COOKIE) {
-    headers["Cookie"] = RP_COOKIE;
-  }
+  if (RP_COOKIE) headers["Cookie"] = RP_COOKIE;
 
   let lastErr = null;
   for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
@@ -125,9 +108,7 @@ async function fetchViaScraperAPI(targetUrl) {
         await sleep(2000 * attempt);
         continue;
       }
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status} on ${targetUrl}`);
-      }
+      if (!res.ok) throw new Error(`HTTP ${res.status} on ${targetUrl}`);
       const html = await res.text();
       if (!html || html.length < 1000) {
         lastErr = new Error(`Short HTML (${html ? html.length : 0} bytes) on ${targetUrl}`);
@@ -146,7 +127,6 @@ async function fetchViaScraperAPI(targetUrl) {
 async function mapWithStaggeredConcurrency(items, concurrency, staggerMs, fn) {
   const results = new Array(items.length);
   let idx = 0;
-
   async function worker(workerId) {
     if (workerId > 0) await sleep(workerId * staggerMs);
     while (idx < items.length) {
@@ -155,59 +135,31 @@ async function mapWithStaggeredConcurrency(items, concurrency, staggerMs, fn) {
       if (idx < items.length) await sleep(staggerMs);
     }
   }
-
-  const workers = Array.from(
-    { length: Math.min(concurrency, items.length) },
-    (_, i) => worker(i)
-  );
+  const workers = Array.from({ length: Math.min(concurrency, items.length) }, (_, i) => worker(i));
   await Promise.all(workers);
   return results;
 }
 
-// ============================================================================
-// 3. MEETING DISCOVERY (1 ALL-RACES PAGE PER UK MEETING — 85% FEWER CREDITS)
-// ============================================================================
-
 function discoverUkMeetingAllRacesUrls(indexHtml, dateISO) {
   const meetingUrls = new Set();
   const fallbackRaceUrls = new Set();
-
   const raceRegex = new RegExp(
     `(?:https?:\\/\\/(?:www\\.)?racingpost\\.com)?(\\/racecards\\/(\\d+)\\/([a-z0-9-]+)\\/(${dateISO})\\/(\\d+))`,
     "gi"
   );
-
   let m;
   while ((m = raceRegex.exec(indexHtml)) !== null) {
     const courseId = m[2];
     const courseSlug = m[3];
-    const norm = normalizeCourse(courseSlug);
-    if (!UK_COURSES.has(norm)) continue;
-
-    meetingUrls.add(`https://www.racingpost.com/racecards/${courseId}/${courseSlug}/${dateISO}/all-races`);
-    fallbackRaceUrls.add(`https://www.racingpost.com${m[1]}`);
+    if (!UK_COURSES.has(normalizeCourse(courseSlug))) continue;
+    meetingUrls.add(`https://racingpost.com{courseId}/${courseSlug}/${dateISO}/all-races`);
+    fallbackRaceUrls.add(`https://racingpost.com${m[1]}`);
   }
-
-  const allRacesRegex = new RegExp(
-    `(?:https?:\\/\\/(?:www\\.)?racingpost\\.com)?(\\/racecards\\/(\\d+)\\/([a-z0-9-]+)\\/(${dateISO})\\/all-races)`,
-    "gi"
-  );
-  while ((m = allRacesRegex.exec(indexHtml)) !== null) {
-    const norm = normalizeCourse(m[3]);
-    if (UK_COURSES.has(norm)) {
-      meetingUrls.add(`https://www.racingpost.com${m[1]}`);
-    }
-  }
-
   return {
     meetingUrls: Array.from(meetingUrls),
     fallbackRaceUrls: Array.from(fallbackRaceUrls)
   };
 }
-
-// ============================================================================
-// 4. HTML / DOM PARSER (SUPPORTS SINGLE RACECARDS & ALL-RACES MEETING PAGES)
-// ============================================================================
 
 function decodeEntities(str) {
   return String(str || "")
@@ -227,7 +179,6 @@ function htmlToLines(html) {
     .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
     .replace(/<(?:br|\/p|\/div|\/li|\/tr|\/td|\/th|\/h[1-6]|\/section|\/article|\/header)[^>]*>/gi, "\n")
     .replace(/<[^>]+>/g, " ");
-
   return decodeEntities(cleaned)
     .split(/\r?\n/)
     .map((l) => l.replace(/\s+/g, " ").trim())
@@ -240,20 +191,13 @@ function parseDistanceToFurlongs(distText) {
   let miles = 0;
   let furlongs = 0;
   let yards = 0;
-
   const mMatch = s.match(/(\d+)m/);
   if (mMatch) miles = parseInt(mMatch[1], 10);
-
   const fMatch = s.match(/(\d+(?:½|\.5)?)f/);
-  if (fMatch) {
-    furlongs = parseFloat(fMatch[1].replace("½", ".5"));
-  } else if (s.includes("½") && mMatch) {
-    furlongs = 0.5;
-  }
-
+  if (fMatch) furlongs = parseFloat(fMatch[1].replace("½", ".5"));
+  else if (s.includes("½") && mMatch) furlongs = 0.5;
   const yMatch = s.match(/(\d+)y/);
   if (yMatch) yards = parseInt(yMatch[1], 10);
-
   if (miles === 0 && furlongs === 0 && yards === 0) return null;
   return Math.round((miles * 8 + furlongs + yards / 220) * 100) / 100;
 }
@@ -277,11 +221,7 @@ function splitMeetingHtmlIntoRaceChunks(html, sourceUrl) {
   while ((m = timeHeaderRegex.exec(html)) !== null) {
     matches.push({ index: m.index, text: m[0] });
   }
-
-  if (matches.length <= 1) {
-    return [{ html, url: sourceUrl }];
-  }
-
+  if (matches.length <= 1) return [{ html, url: sourceUrl }];
   const chunks = [];
   for (let i = 0; i < matches.length; i++) {
     const start = Math.max(0, matches[i].index - 400);
@@ -295,7 +235,6 @@ function parseBettingForecastFromText(text) {
   const map = new Map();
   const bfMatch = text.match(/Betting Forecast\s*:?\s*([\s\S]{10,800}?)(?:Verdict|Spotlight|Postdata|Key Stats|18\+|$)/i);
   if (!bfMatch) return map;
-
   const seg = bfMatch[1];
   const rx = /\b(Evs|Evens|\d+\/\d+)\s+([A-Za-z0-9'’.\-\s]{2,36}?)(?=,|\s+\d+\/\d+|\s+Evs|\s+Evens|$)/gi;
   let m;
@@ -307,10 +246,8 @@ function parseBettingForecastFromText(text) {
   }
   return map;
 }
-
 function parseRunnerBlock(blockLines, forecastMap) {
   const joined = blockLines.join(" | ");
-
   const isNonRunner = /\bNR\s*\(\d+\)|\bNON[- ]RUNNER\b/i.test(joined);
 
   let orVal = 0;
@@ -558,7 +495,7 @@ function parseSingleRaceChunk(html, url) {
   }
 
   let going = "Unknown";
-  const goingMatch = headerScope.match(/Going\s*:?\\s*([A-Za-z\s,\-()]+?)(?:\||GoingStick|Rail|Weather|Surface|Class|\(|$)/i);
+  const goingMatch = headerScope.match(/Going\s*:?\s*([A-Za-z\s,\-()]+?)(?:\||GoingStick|Rail|Weather|Surface|Class|\(|$)/i);
   if (goingMatch && goingMatch[1].trim().length >= 3) {
     going = goingMatch[1].trim();
   }
@@ -596,36 +533,30 @@ function parseSingleRaceChunk(html, url) {
   }
 
   const declaredCountMatch = fullText.match(/\b(\d{1,2})\s+runners\b/i);
-  const nonRunners = allRunners.filter((r) => r.isNonRunner);
-  const activeRunners = allRunners.filter((r) => !r.isNonRunner);
-  const declaredRunners = declaredCountMatch
-    ? Math.max(parseInt(declaredCountMatch[1], 10), allRunners.length)
-    : allRunners.length;
-
-  return {
-    url,
-    course,
-    time,
-    title: raceTitle,
-    raceClass,
-    isHandicap,
-    isDivided,
-    isMaresOnly,
-    isNovice,
-    code,
-    distanceText,
-    distanceFurlongs,
-    going,
-    declaredRunners,
-    nonRunnersCount: nonRunners.length,
-    runners: activeRunners
-  };
+const nonRunners = allRunners.filter((r) => r.isNonRunner);
+const activeRunners = allRunners.filter((r) => !r.isNonRunner);
+const declaredRunners = declaredCountMatch
+? Math.max(parseInt(declaredCountMatch[1], 10), allRunners.length)
+: allRunners.length;
+return {
+url,
+course,
+time,
+title: raceTitle,
+raceClass,
+isHandicap,
+isDivided,
+isMaresOnly,
+isNovice,
+code,
+distanceText,
+distanceFurlongs,
+going,
+declaredRunners,
+nonRunnersCount: nonRunners.length,
+runners: activeRunners
+};
 }
-
-// ============================================================================
-// 5. V13 MASTER SELECTION, GRADING & STAKING ENGINE (STEPS 0–4 + PARTS 2–3)
-// ============================================================================
-
 function evaluateV13Race(race, dateISO) {
   if (!UK_COURSES.has(normalizeCourse(race.course))) return null;
   if (!race.isHandicap) return null;
@@ -833,10 +764,6 @@ function evaluateV13Race(race, dateISO) {
   };
 }
 
-// ============================================================================
-// 6. PART 2 & PART 3 UNIFIED STAKING & BETFAIR PLACE (BSP) ROUTER
-// ============================================================================
-
 function computeV13Staking(runner, grade, race) {
   const odds = runner.oddsDec || 4.5;
   const fieldSize = race.runners.length;
@@ -889,19 +816,8 @@ function computeV13Staking(runner, grade, race) {
     placeNote = is16to15 ? "16→15 NR 4-Place Lock (Max Price Cap)" : "Max Price Cap (22/1–25/1)";
   }
 
-  return {
-    vipBet,
-    bspPlaceBet,
-    placeNote,
-    is8to7,
-    is16to15
-  };
+  return { vipBet, bspPlaceBet, placeNote, is8to7, is16to15 };
 }
-
-// ============================================================================
-// 7. ARTHUR VANCE WRITE-UP GENERATOR (WITH ALISTAIR'S DEEP FORM ANGLES)
-// ============================================================================
-
 async function generateArthurVanceAlert(qualifiedItem) {
   const { race, selection } = qualifiedItem;
   const { runner, grade, triggers, staking } = selection;
@@ -938,7 +854,7 @@ Recommended VIP Stake: ${staking.vipBet}
 Betfair Place (BSP): ${staking.bspPlaceBet ? `${staking.bspPlaceBet} (${staking.placeNote})` : "Not triggered"}`;
 
   try {
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
+    const res = await fetch("https://anthropic.com", {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -959,33 +875,21 @@ Betfair Place (BSP): ${staking.bspPlaceBet ? `${staking.bspPlaceBet} (${staking.
   }
 }
 
-// ============================================================================
-// 8. TELEGRAM DISPATCHER
-// ============================================================================
-
 async function sendTelegram(chatId, text) {
   if (!TELEGRAM_BOT_TOKEN || !chatId) return;
   if (DRY_RUN) {
     console.log(`[DRY_RUN] Telegram -> ${chatId}:\n${text}\n`);
     return;
   }
-  const res = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
+  const res = await fetch(`https://telegram.org{TELEGRAM_BOT_TOKEN}/sendMessage`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text,
-      disable_web_page_preview: true
-    })
+    body: JSON.stringify({ chat_id: chatId, text, disable_web_page_preview: true })
   });
   if (!res.ok) {
     console.error(`Telegram error (${chatId}): ${res.status} ${await res.text()}`);
   }
 }
-
-// ============================================================================
-// 9. MAIN PIPELINE (OFFLINE HTML MODE + LIVE ALL-RACES MODE)
-// ============================================================================
 
 async function main() {
   const dateISO = getTargetDateISO();
@@ -995,16 +899,14 @@ async function main() {
     const filePath = path.resolve(process.cwd(), LOCAL_HTML_FILE);
     console.log(`[OFFLINE MODE] Reading local HTML: ${filePath}`);
     const html = fs.readFileSync(filePath, "utf8");
-    const chunks = splitMeetingHtmlIntoRaceChunks(html, `https://www.racingpost.com/racecards/54/sandown/${dateISO}/999999`);
+    const chunks = splitMeetingHtmlIntoRaceChunks(html, `https://racingpost.com{dateISO}/999999`);
     for (const chunk of chunks) {
       const race = parseSingleRaceChunk(chunk.html, chunk.url);
-      console.log(
-        `Parsed ${race.course} ${race.time}: class=${race.raceClass}, hcap=${race.isHandicap}, code=${race.code}, dist=${race.distanceText}, runners=${race.runners.length}/${race.declaredRunners}`
-      );
+      console.log(`Parsed ${race.course} ${race.time}: class=${race.raceClass}, hcap=${race.isHandicap}, code=${race.code}, dist=${race.distanceText}, runners=${race.runners.length}/${race.declaredRunners}`);
       parsedRaces.push(race);
     }
   } else {
-    const indexUrl = `https://www.racingpost.com/racecards/${dateISO}`;
+    const indexUrl = `https://racingpost.com{dateISO}`;
     console.log(`Fetching UK racecards index: ${indexUrl}`);
     const indexHtml = await fetchViaScraperAPI(indexUrl);
     const { meetingUrls, fallbackRaceUrls } = discoverUkMeetingAllRacesUrls(indexHtml, dateISO);
@@ -1017,9 +919,7 @@ async function main() {
         const chunks = splitMeetingHtmlIntoRaceChunks(html, url);
         for (const chunk of chunks) {
           const race = parseSingleRaceChunk(chunk.html, chunk.url);
-          console.log(
-            `Parsed ${race.course} ${race.time}: class=${race.raceClass}, hcap=${race.isHandicap}, code=${race.code}, dist=${race.distanceText}, runners=${race.runners.length}/${race.declaredRunners}`
-          );
+          console.log(`Parsed ${race.course} ${race.time}: class=${race.raceClass}, hcap=${race.isHandicap}, code=${race.code}, dist=${race.distanceText}, runners=${race.runners.length}/${race.declaredRunners}`);
           parsedRaces.push(race);
         }
       } catch (err) {
@@ -1035,18 +935,14 @@ async function main() {
   }
 
   qualified.sort((a, b) => {
-    if (a.selection.grade !== b.selection.grade) {
-      return a.selection.grade === "GOLD" ? -1 : 1;
-    }
+    if (a.selection.grade !== b.selection.grade) return a.selection.grade === "GOLD" ? -1 : 1;
     return (b.selection.runner.adjTS + b.selection.runner.adjRPR) - (a.selection.runner.adjTS + a.selection.runner.adjRPR);
   });
 
   const previews = [];
-
   for (let i = 0; i < qualified.length; i++) {
     const item = qualified[i];
     const vipMessage = await generateArthurVanceAlert(item);
-
     previews.push({
       course: item.race.course,
       time: item.race.time,
@@ -1078,29 +974,17 @@ async function main() {
     }
   }
 
-  console.log(
-    JSON.stringify(
-      {
-        date: dateISO,
-        offlineMode: Boolean(LOCAL_HTML_FILE),
-        dryRun: DRY_RUN,
-        racesScanned: parsedRaces.length,
-        tipsGenerated: qualified.length,
-        previews
-      },
-      null,
-      2
-    )
-  );
+  console.log(JSON.stringify({
+    date: dateISO,
+    offlineMode: Boolean(LOCAL_HTML_FILE),
+    dryRun: DRY_RUN,
+    racesScanned: parsedRaces.length,
+    tipsGenerated: qualified.length,
+    previews
+  }, null, 2));
 }
 
 main().catch((err) => {
   console.error("Fatal error:", err);
   process.exit(1);
 });
-'''
-
-with open("run-selections.js.txt", "w", encoding="utf-8") as f:
-    f.write(code)
-
-print("WRITTEN:", os.path.exists("run-selections.js.txt"), os.path.getsize("run-selections.js.txt"))
