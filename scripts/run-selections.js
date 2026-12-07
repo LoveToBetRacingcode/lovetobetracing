@@ -216,19 +216,31 @@ async function mapWithStaggeredConcurrency(items, concurrency, staggerMs, fn) {
 function discoverUkMeetingAllRacesUrls(indexHtml, dateISO) {
   const meetingUrls = new Set();
   const fallbackRaceUrls = new Set();
-  const parts = indexHtml.split(/["']/);
-  for (const token of parts) {
-    const m = token.match(/\/racecards\/(\d+)\/([a-z0-9-]+)\/(\d{4}-\d{2}-\d{2})\/(\d+|all-races)/i);
-    if (!m) continue;
+
+  // 1. Match full racecard links with or without trailing race ID / all-races
+  const fullRegex = /\/racecards\/(\d+)\/([a-z0-9-]+)\/(\d{4}-\d{2}-\d{2})(?:\/(\d+|all-races))?/gi;
+  let m;
+  while ((m = fullRegex.exec(indexHtml)) !== null) {
     if (m[3] !== dateISO) continue;
     const courseId = m[1];
     const courseSlug = m[2];
     if (!UK_COURSES.has(normalizeCourse(courseSlug))) continue;
-fallbackRaceUrls.add(`${RP_BASE}/${courseId}/${courseSlug}/${dateISO}/${m[4]}`);
-    if (m[4] !== "all-races") {
-fallbackRaceUrls.add(`${RP_BASE}/${courseId}/${courseSlug}/${dateISO}/${m[4]}`);
+
+    meetingUrls.add(`${RP_BASE}/${courseId}/${courseSlug}/${dateISO}/all-races`);
+    if (m[4] && m[4] !== "all-races") {
+      fallbackRaceUrls.add(`${RP_BASE}/${courseId}/${courseSlug}/${dateISO}/${m[4]}`);
     }
-    }
+  }
+
+  // 2. Fallback: catch collapsed meeting headers (/racecards/{courseId}/{courseSlug}) on today's index
+  const courseOnlyRegex = /\/racecards\/(\d+)\/([a-z0-9-]+)(?:\/|["'?#])/gi;
+  while ((m = courseOnlyRegex.exec(indexHtml)) !== null) {
+    const courseId = m[1];
+    const courseSlug = m[2];
+    if (!UK_COURSES.has(normalizeCourse(courseSlug))) continue;
+    meetingUrls.add(`${RP_BASE}/${courseId}/${courseSlug}/${dateISO}/all-races`);
+  }
+
   return {
     meetingUrls: Array.from(meetingUrls),
     fallbackRaceUrls: Array.from(fallbackRaceUrls)
