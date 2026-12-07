@@ -74,7 +74,8 @@ function normalizeCourse(name) {
   return String(name || "")
     .toLowerCase()
     .replace(/-/g, " ")
-    .replace(/\(aw\)/gi, "")
+    .replace(/\(a\.?w\.?\)/gi, "")
+    .replace(/\baw\b/gi, "")
     .replace(/\(uk\)/gi, "")
     .replace(/\s+/g, " ")
     .trim();
@@ -149,24 +150,14 @@ async function getPlaywrightContext() {
 
   return _context;
 }
+      // Wait for racecard runner rows or meeting cards to hydrate in Next.js
+      await page
+        .waitForSelector('[data-test-selector*="RC-"], [class*="RC-runnerRow"], [class*="rp-racecard"]', {
+          timeout: 12000
+        })
+        .catch(() => {});
 
-async function fetchViaScraperAPI(targetUrl) {
-  const context = await getPlaywrightContext();
-  let lastErr = null;
-
-  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
-    const page = await context.newPage();
-    try {
-      await page.goto(targetUrl, {
-        waitUntil: "domcontentloaded",
-        timeout: 45000
-      });
-
-      const acceptBtn = page.locator("#onetrust-accept-btn-handler");
-      if (await acceptBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
-        await acceptBtn.click().catch(() => {});
-      }
-
+      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)).catch(() => {});
       await page.waitForTimeout(2500);
 
       const html = await page.content();
