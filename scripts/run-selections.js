@@ -166,7 +166,12 @@ async function fetchViaScraperAPI(targetUrl) {
       if (await acceptBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
         await acceptBtn.click().catch(() => {});
       }
-
+            // Expand all collapsed meeting drawers on the racecards index page
+      const expandAllBtn = page.locator('button:has-text("Expand All"), [data-test-selector="RC-expandAll"]');
+      if (await expandAllBtn.first().isVisible({ timeout: 1500 }).catch(() => false)) {
+        await expandAllBtn.first().click().catch(() => {});
+        await page.waitForTimeout(1000);
+      }
       // Wait for racecard runner rows or meeting cards to hydrate in Next.js
       await page
         .waitForSelector('[data-test-selector*="RC-"], [class*="RC-runnerRow"], [class*="rp-racecard"]', {
@@ -953,29 +958,56 @@ async function main() {
       console.log(`Parsed ${race.course} ${race.time}: class=${race.raceClass}, hcap=${race.isHandicap}, code=${race.code}, dist=${race.distanceText}, runners=${race.runners.length}/${race.declaredRunners}`);
       parsedRaces.push(race);
     }
-  } else {
+    } else {
     const indexUrl = `${RP_BASE}/${dateISO}`;
     console.log(`Fetching UK racecards index: ${indexUrl}`);
     const indexHtml = await fetchViaScraperAPI(indexUrl);
     const { meetingUrls, fallbackRaceUrls } = discoverUkMeetingAllRacesUrls(indexHtml, dateISO);
-    const targetUrls = meetingUrls.length > 0 ? meetingUrls : fallbackRaceUrls;
     console.log(`Discovered ${meetingUrls.length} UK meeting all-races URLs (${fallbackRaceUrls.length} race links)`);
 
-    await mapWithStaggeredConcurrency(targetUrls, FETCH_CONCURRENCY, FETCH_STAGGER_MS, async (url) => {
-      try {
-        const html = await fetchViaScraperAPI(url);
-        const chunks = splitMeetingHtmlIntoRaceChunks(html, url);
-        for (const chunk of chunks) {
-          const race = parseSingleRaceChunk(chunk.html, chunk.url);
-          console.log(`Parsed ${race.course} ${race.time}: class=${race.raceClass}, hcap=${race.isHandicap}, code=${race.code}, dist=${race.distanceText}, runners=${race.runners.length}/${race.declaredRunners}`);
-          parsedRaces.push(race);
-        }
-      } catch (err) {
-        console.error(`Error fetching ${url}: ${err.message}`);
+    const seenRaceKeys = new Set();
+    const collectValidRaces = (chunks) => {
+      let added = 0;
+      for (const chunk of chunks) {
+        const race = parseSingleRaceChunk(chunk.html, chunk.url);
+        if (!race.raceClass || race.runners.length === 0) continue;
+        const key = `${normalizeCourse(race.course)}|${race.time}`;
+        if (seenRaceKeys.has(key)) continue;
+        seenRaceKeys.add(key);
+        console.log(`Parsed ${race.course} ${race.time}: class=${race.raceClass}, hcap=${race.isHandicap}, code=${race.code}, dist=${race.distanceText}, runners=${race.runners.length}/${race.declaredRunners}`);
+        parsedRaces.push(race);
+        added++;
       }
-    });
-  }
+      return added;
+    };
 
+    // 1. Try meeting all-races pages first
+    if (meetingUrls.length > 0) {
+      await mapWithStaggeredConcurrency(meetingUrls, FETCH_CONCURRENCY, FETCH_STAGGER_MS, async (url) => {
+        try {
+          const html = await fetchViaScraperAPI(url);
+          const chunks = splitMeetingHtmlIntoRaceChunks(html, url);
+          collectValidRaces(chunks);
+        } catch (err) {
+          console.error(`Error fetching meeting ${url}: ${err.message}`);
+        }
+      });
+    }
+
+    // 2. Fallback to individual race URLs if all-races returned 0 valid races
+    if (parsedRaces.length === 0 && fallbackRaceUrls.length > 0) {
+      console.log(`all-races returned 0 races — falling back to ${fallbackRaceUrls.length} individual race URLs...`);
+      await mapWithStaggeredConcurrency(fallbackRaceUrls, FETCH_CONCURRENCY, FETCH_STAGGER_MS, async (url) => {
+        try {
+          const html = await fetchViaScraperAPI(url);
+          const chunks = splitMeetingHtmlIntoRaceChunks(html, url);
+          collectValidRaces(chunks);
+        } catch (err) {
+          console.error(`Error fetching race ${url}: ${err.message}`);
+        }
+      });
+    }
+  }
   const qualified = [];
   for (const race of parsedRaces) {
     const res = evaluateV13Race(race, dateISO);
