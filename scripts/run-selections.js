@@ -410,16 +410,16 @@ function parseRunnerBlock(blockLines, forecastMap) {
     if (/^(?:b|bb|br|bl|ch|gr|ro|wh|db)\s+[gcmfh]$/i.test(line)) continue;
     if (/^(?:[0-9PUFBDRO\-]\s+){2,}/i.test(line)) continue;
     if (
+         if (
       !horseName &&
       line.length >= 3 &&
       line.length <= 36 &&
-      /^[A-Za-z][A-Za-z0-9'’.\-\s]+$/.test(line) &&
-      !/^(OR|TS|RPR|MR|ODDS|SP|BF|J:|T:|CD|C|D|NR|AGE|WGT|ST\s*LB|HORSE|JOCKEY|TRAINER|POSTDATA|SPOTLIGHT|VERDICT)\b/i.test(line) &&
-      !/\b(handicap|hurdle|chase|stakes|maiden|novice|going|class|furlongs|runners|forecast)\b/i.test(line)
+      /^[A-Za-z][A-Za-z0-9'’.\-\s()]+$/.test(line) &&
+      !/^(OR|TS|RPR|MR|ODDS|SP|BF|J:|T:|CD|C|D|NR|AGE|WGT|ST\s*LB|HORSE|JOCKEY|TRAINER|POSTDATA|SPOTLIGHT|VERDICT|EXCLUDE|INCLUDE|QUOTE|MY\s*NOTES|FORM|VIDEO|REPLAY|STATS|ENTRIES|PEDIGREE|SALES|HIDE|SHOW|COMPARE|TIPS|BET|ODDS\s*COMPARISON)\b/i.test(line) &&
+      !/\b(handicap|hurdle|chase|stakes|maiden|novice|going|class|furlongs|runners|forecast|spotlight|my notes)\b/i.test(line)
     ) {
       horseName = line.replace(/\s*\([A-Z]{2,3}\)\s*$/, "").trim();
     }
-  }
 
   if (!horseName) return null;
 
@@ -602,11 +602,14 @@ function parseSingleRaceChunk(html, url) {
 
   const forecastMap = parseBettingForecastFromText(fullText);
 
-      const ratingAnchors = [];
+     const ratingAnchors = [];
   for (let i = 0; i < lines.length; i++) {
-    const window4 = lines.slice(i, i + 4).join(" ");
-    if (/\bOR\s*:?\s*(?:\d{2,3}|-)\b[\s\S]{0,40}\bTS\s*:?\s*(?:\d{2,3}|-)\b/i.test(window4)) {
-      if (ratingAnchors.length === 0 || i - ratingAnchors[ratingAnchors.length - 1] > 6) {
+    const window5 = lines.slice(i, i + 5).join(" ");
+    if (
+      /\bOR\s*:?\s*(?:\d{2,3}|-)\b[\s\S]{0,60}\b(?:TS|RPR)\s*:?\s*(?:\d{2,3}|-)\b/i.test(window5) ||
+      /\bRPR\s*:?\s*\d{2,3}\b[\s\S]{0,40}\bTS\s*:?\s*(?:\d{2,3}|-)\b/i.test(window5)
+    ) {
+      if (ratingAnchors.length === 0 || i - ratingAnchors[ratingAnchors.length - 1] > 4) {
         ratingAnchors.push(i);
       }
     }
