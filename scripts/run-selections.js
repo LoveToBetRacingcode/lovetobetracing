@@ -419,7 +419,8 @@ function parseRunnerBlock(blockLines, forecastMap) {
     ) {
       horseName = line.replace(/\s*\([A-Z]{2,3}\)\s*$/, "").trim();
     }
-
+   }
+  
   if (!horseName) return null;
 
   let jockey = "";
