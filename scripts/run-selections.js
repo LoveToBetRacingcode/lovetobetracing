@@ -409,7 +409,6 @@ function parseRunnerBlock(blockLines, forecastMap) {
       // Exclude colour+sex abbreviations & spaced form lines like "P 7 P - 5 5 D"
     if (/^(?:b|bb|br|bl|ch|gr|ro|wh|db)\s+[gcmfh]$/i.test(line)) continue;
     if (/^(?:[0-9PUFBDRO\-]\s+){2,}/i.test(line)) continue;
-    if (
          if (
       !horseName &&
       line.length >= 3 &&
