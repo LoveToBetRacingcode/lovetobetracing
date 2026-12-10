@@ -414,7 +414,7 @@ function parseRunnerBlock(blockLines, forecastMap) {
       line.length >= 3 &&
       line.length <= 36 &&
       /^[A-Za-z][A-Za-z0-9'’.\-\s()]+$/.test(line) &&
-      !/^(OR|TS|RPR|MR|ODDS|SP|BF|J:|T:|CD|C|D|NR|AGE|WGT|ST\s*LB|HORSE|JOCKEY|TRAINER|POSTDATA|SPOTLIGHT|VERDICT|EXCLUDE|INCLUDE|QUOTE|MY\s*NOTES|FORM|VIDEO|REPLAY|STATS|ENTRIES|PEDIGREE|SALES|HIDE|SHOW|COMPARE|TIPS|BET|ODDS\s*COMPARISON)\b/i.test(line) &&
+      !/^(OR|TS|RPR|MR|ODDS|SP|BF|J:|T:|CD|C|D|NR|AGE|WGT|ST\s*LB|HORSE|JOCKEY|TRAINER|POSTDATA|SPOTLIGHT|VERDICT|EXCLUDE|INCLUDE|QUOTE|MY\s*NOTES|FORM|VIDEO|REPLAY|STATS|ENTRIES|PEDIGREE|SALES|HIDE|SHOW|COMPARE|TIPS|BET|ODDS\s*COMPARISON|SORT\s*BY)\b/i.test(line) &&
       !/\b(handicap|hurdle|chase|stakes|maiden|novice|going|class|furlongs|runners|forecast|spotlight|my notes)\b/i.test(line)
     ) {
       horseName = line.replace(/\s*\([A-Z]{2,3}\)\s*$/, "").trim();
@@ -620,7 +620,7 @@ function parseSingleRaceChunk(html, url) {
 
   for (let a = 0; a < ratingAnchors.length; a++) {
     const idx = ratingAnchors[a];
-    const start = Math.max(0, idx - 15);
+    const start = Math.max(0, idx - 11);
     const end = Math.min(lines.length, idx + 11);
     const runner = parseRunnerBlock(lines.slice(start, end), forecastMap);
     if (runner && !seenNames.has(runner.name.toLowerCase())) {
