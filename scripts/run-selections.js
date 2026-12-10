@@ -368,7 +368,7 @@ function parseBettingForecastFromText(text) {
 }
 function parseRunnerBlock(blockLines, forecastMap) {
   const joined = blockLines.join(" | ");
-  const isNonRunner = /\bNR\s*\(\d+\)|\bNON[- ]RUNNER\b/i.test(joined);
+  const isNonRunner = /(?:^|\|\s*)NR(?:\s*\(\d+\))?(?:\s*\||$)|\bNON[- ]RUNNER\b/i.test(joined);
 
   let orVal = 0;
   let tsVal = 0;
@@ -425,10 +425,10 @@ function parseRunnerBlock(blockLines, forecastMap) {
 
   let jockey = "";
   let jockeyClaim = 0;
-  const jMatch = joined.match(/\bJ:\s*([A-Za-z'’.\-\s]+?)(?:\s+(\d)\b|\||\bT:|\bOR\b|\bTS\b|$)/i);
+    const jMatch = joined.match(/\bJ:\s*(?:\|\s*)?(?:(\d)\s*\|\s*)?([A-Za-z'’.\-\s]+?)(?:\s*\((\d)\))?(?:\s*\||\bT:|\bOR\b|\bTS\b|$)/i);
   if (jMatch) {
-    jockey = jMatch[1].trim();
-    if (jMatch[2]) jockeyClaim = parseInt(jMatch[2], 10);
+    jockey = (jMatch[2] || "").trim();
+    if (jMatch[3]) jockeyClaim = parseInt(jMatch[3], 10);
   }
 
   let trainer = "";
@@ -659,7 +659,7 @@ function evaluateV13Race(race, dateISO) {
 
   const f = race.distanceFurlongs;
   const month = getUKMonth(dateISO);
-
+  if (f !== null && f >= 12.0 && fieldSize > 10) return null;
   if (race.code === "AW" && f !== null && f <= 6.5 && fieldSize > 10) return null;
 
   // Chases: Class 2–3 ONLY, strictly 2m to 2m5f (15.5f to 21.2f)
@@ -725,7 +725,6 @@ function evaluateV13Race(race, dateISO) {
     if (r.oddsDec !== null) {
       if (r.oddsDec < 3.25) reasons.push(`odds<9/4(${r.oddsFrac})`);
       if (r.oddsDec > 26.0) reasons.push(`odds>25/1(${r.oddsFrac})`);
-      if (race.code === "Hurdle" && fieldSize >= 12 && r.oddsDec >= 15.0) reasons.push(`12+hurdle14/1+(${r.oddsFrac})`);
     }
 
     const isProminent = r.runStyle === "Led" || r.runStyle === "Tracked Leaders";
