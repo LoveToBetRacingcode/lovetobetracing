@@ -784,9 +784,6 @@ function evaluateV13Race(race, dateISO) {
     if ((r.ltoClass !== null && r.ltoClass <= race.raceClass) || (r.ltoClass === null && r.or > 0)) {
       triggers.push(r.ltoClass !== null && r.ltoClass < race.raceClass ? "Trigger D (Class Drop)" : "Trigger D (Same Class / Handicapper)");
     }
-
-    if (r.returningWinningJockey || r.jockeyClaim >= 3) triggers.push("Trigger C (Jockey/Claim)");
-    if ((r.ltoClass !== null && r.ltoClass <= race.raceClass) || (r.ltoClass === null && r.or > 0)) {
           
     if (/staying on|ran on|strong finish/i.test(r.form)) triggers.push("Trigger E (Step-Up)");
     if (r.postdataTr === "TICK" || (r.trainerRTF !== null && r.trainerRTF >= 50)) triggers.push("Trigger F (Hot Stable)");
