@@ -181,6 +181,13 @@ async function fetchViaScraperAPI(targetUrl) {
 
       await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)).catch(() => {});
       await page.waitForTimeout(2500);
+      try {
+      const formBtn = page.locator('button:has-text("Form"), a:has-text("Form")').first();
+      if (await formBtn.isVisible({ timeout: 2000 })) {
+      await formBtn.click();
+      await page.waitForTimeout(800);
+  }
+} catch (_) {}
 
       const html = await page.content();
       if (!html || html.length < 5000) {
@@ -498,6 +505,12 @@ function parseRunnerBlock(blockLines, forecastMap) {
 
   const ltoFigureMatch = form.match(/([0-9PUFBDRO\-])\s*$/i);
   const ltoFigure = ltoFigureMatch ? ltoFigureMatch[1].toUpperCase() : "";
+  let ltoDistanceFurlongs = null;
+const ltoRowMatch = joined.match(/\b\d{2}[A-Za-z]{3}\d{2}\b[\s\S]{0,60}?\b(\d+(?:½|\.5)?f|\d+m(?:\s*\d+(?:½|\.5)?f)?)\b/i);
+if (ltoRowMatch) {
+  const parsedLtoDist = parseDistanceToFurlongs(ltoRowMatch[1]);
+  if (parsedLtoDist && parsedLtoDist >= 5 && parsedLtoDist <= 36) ltoDistanceFurlongs = parsedLtoDist;
+}
   const ltoClassMatch = joined.match(/\bLTO\s*Class\s*:?\s*([1-7])\b/i);
   const ltoClass = ltoClassMatch ? parseInt(ltoClassMatch[1], 10) : null;
   const ltoOrMatch = joined.match(/\bLTO\s*OR\s*:?\s*(\d{2,3})\b/i);
@@ -515,7 +528,7 @@ function parseRunnerBlock(blockLines, forecastMap) {
 
   return {
     name: horseName, isNonRunner, saddleNo, draw, form, ltoFigure, ltoClass, ltoOR,
-    ltoClaim, ltoRaceType, age, sex, weightLbs, daysSinceLastRun, or: orVal,
+    ltoClaim, ltoRaceType, ltoDistanceFurlongs, age, sex, weightLbs, daysSinceLastRun, or: orVal,
     ts: tsVal, rpr: rprVal, adjTS, adjRPR, cd, c, d, jockey, jockeyClaim,
     trainer, trainerRTF, postdataTr, postdataFo, runStyle, provenGoing,
     provenBreakForm, returningWinningJockey, oddsFrac, oddsDec
@@ -621,7 +634,7 @@ function parseSingleRaceChunk(html, url) {
   for (let a = 0; a < ratingAnchors.length; a++) {
     const idx = ratingAnchors[a];
     const start = Math.max(0, idx - 11);
-    const end = Math.min(lines.length, idx + 11);
+    const end = Math.min(lines.length, idx + 28);
     const runner = parseRunnerBlock(lines.slice(start, end), forecastMap);
     if (runner && !seenNames.has(runner.name.toLowerCase())) {
       seenNames.add(runner.name.toLowerCase());
@@ -692,6 +705,9 @@ function evaluateV13Race(race, dateISO) {
     if (r.ltoClass !== null && r.ltoClass - race.raceClass >= 2) reasons.push(`classJump=${r.ltoClass}->${race.raceClass}`);
     if (r.ltoFigure && /^[PUFBDRO0\-]$/.test(r.ltoFigure)) reasons.push(`ltoFig=${r.ltoFigure}`);
     if (/11/.test(r.form)) reasons.push(`hatTrick=${r.form}`);
+    if (f !== null && r.ltoDistanceFurlongs !== null && (f - r.ltoDistanceFurlongs >= 2.0) && !r.d && !r.cd) {
+  reasons.push(`unprovenStepUp=+${(f - r.ltoDistanceFurlongs).toFixed(1)}f(noD)`);
+}
 
     if (r.or > 0 && r.ltoOR !== null && r.ltoOR > 0) {
       const netWeightShift = (r.or - r.ltoOR) + ((r.ltoClaim || 0) - (r.jockeyClaim || 0));
