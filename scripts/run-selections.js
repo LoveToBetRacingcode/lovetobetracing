@@ -620,7 +620,7 @@ function parseSingleRaceChunk(html, url) {
 
   for (let a = 0; a < ratingAnchors.length; a++) {
     const idx = ratingAnchors[a];
-    const start = Math.max(0, idx - 11);
+    const start = Math.max(0, idx - 15);
     const end = Math.min(lines.length, idx + 11);
     const runner = parseRunnerBlock(lines.slice(start, end), forecastMap);
     if (runner && !seenNames.has(runner.name.toLowerCase())) {
@@ -787,8 +787,7 @@ function evaluateV13Race(race, dateISO) {
 
     if (r.returningWinningJockey || r.jockeyClaim >= 3) triggers.push("Trigger C (Jockey/Claim)");
     if ((r.ltoClass !== null && r.ltoClass <= race.raceClass) || (r.ltoClass === null && r.or > 0)) {
-      triggers.push("Trigger D (Class Drop/Same)");
-    }
+          
     if (/staying on|ran on|strong finish/i.test(r.form)) triggers.push("Trigger E (Step-Up)");
     if (r.postdataTr === "TICK" || (r.trainerRTF !== null && r.trainerRTF >= 50)) triggers.push("Trigger F (Hot Stable)");
 
