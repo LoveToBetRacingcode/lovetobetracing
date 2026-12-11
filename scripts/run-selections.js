@@ -839,13 +839,13 @@ function computeV13Staking(runner, grade, race) {
 
   if (odds >= 3.25 && odds <= 7.0) {
     if (grade === "GOLD") {
-      vipBet = "1.5 pts Win";
+      vipBet = "1.25 pts Win";
       if (is5to7 || is8to7 || is16to15) {
         bspPlaceBet = "1.0 pt BSP Place";
         placeNote = is8to7 ? "8→7 NR 3-Place Lock" : is16to15 ? "16→15 NR 4-Place Lock" : "5–7 Runner Place Sweet Spot";
       }
     } else {
-      vipBet = "1.0 pt Win";
+      vipBet = "0.75 pt Win";
       if (is5to7 || is8to7 || is16to15) {
         bspPlaceBet = "0.75 pt BSP Place";
         placeNote = is8to7 ? "8→7 NR 3-Place Lock" : is16to15 ? "16→15 NR 4-Place Lock" : "5–7 Runner Place Sweet Spot";
