@@ -234,7 +234,7 @@ function discoverUkMeetingAllRacesUrls(indexHtml, dateISO) {
     if (m[3] !== dateISO) continue;
     const courseId = m[1];
     const courseSlug = m[2];
-    if (!UK_COURSES.has(normalizeCourse(courseSlug))) continue;
+    if (!UK_COURSES.has(normalizeCourse(courseSlug)) && !UK_COURSES.has(normalizeCourse(courseSlug.replace(/-/g, " ")))) continue;
 
     meetingUrls.add(`${RP_BASE}/${courseId}/${courseSlug}/${dateISO}/all-races`);
     if (m[4] && m[4] !== "all-races") {
