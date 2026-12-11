@@ -179,16 +179,6 @@ async function fetchViaScraperAPI(targetUrl) {
         })
         .catch(() => {});
 
-      await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight)).catch(() => {});
-      await page.waitForTimeout(2500);
-      try {
-      const formBtn = page.locator('button:has-text("Form"), a:has-text("Form")').first();
-      if (await formBtn.isVisible({ timeout: 2000 })) {
-      await formBtn.click();
-      await page.waitForTimeout(800);
-  }
-} catch (_) {}
-
       const html = await page.content();
       if (!html || html.length < 5000) {
         throw new Error(`Short HTML (${html ? html.length : 0} bytes) on ${targetUrl}`);
