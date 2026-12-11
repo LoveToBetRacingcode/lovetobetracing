@@ -794,7 +794,7 @@ function evaluateV13Race(race, dateISO) {
     }
           
     if (/staying on|ran on|strong finish/i.test(r.form)) triggers.push("Trigger E (Step-Up)");
-    if (r.postdataTr === "TICK" || (r.trainerRTF !== null && r.trainerRTF >= 50)) triggers.push("Trigger F (Hot Stable)");
+    if (r.postdataTr === "TICK") triggers.push("Trigger F (Hot Stable)");
 
     let grade = null;
     if (hitsTop2TS && hitsTop3RPR && triggers.length >= 3 && (hasTriggerB || hasTriggerA)) grade = "GOLD";
