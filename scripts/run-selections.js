@@ -462,7 +462,7 @@ function parseRunnerBlock(blockLines, forecastMap) {
   }
 
   let daysSinceLastRun = null;
-  const dslrMatch = joined.match(/\b(\d{1,4})\s*(?:days?|d)\b/i);
+  const dslrMatch = joined.match(/\b(\d{1,4})\s*(?:days?|d)\b/i) || joined.match(/\([A-Z]{2,3}\)\s*\|\s*(\d{2,4})\b/) || joined.match(new RegExp(`${horseName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*\\|\\s*(\\d{2,4})\\b`, "i"));
   if (dslrMatch) daysSinceLastRun = parseInt(dslrMatch[1], 10);
 
   const cd = /\bCD\b|\bC\s+D\b/.test(joined);
@@ -513,7 +513,7 @@ if (ltoRowMatch) {
   // Reject only when going stats explicitly confirm 0 wins and <2 places; otherwise allow
   const explicitZeroGoing = /\bGoing\s*0\s*wins?\s*0\s*places?\b/i.test(joined);
   const provenGoing = !explicitZeroGoing;
-  const provenBreakForm = /\b(?:Won\s*fresh|Fresh\s*winner|Break\s*proven)\b/i.test(joined);
+  const provenBreakForm = /\b(?:Won\s*fresh|Fresh\s*winner|Break\s*proven)\b/i.test(joined) || /-[12]/.test(form);
   const returningWinningJockey = /\b(?:Winning\s*jockey\s*returns|Jockey\s*won\s*on)\b/i.test(joined);
 
   return {
@@ -714,7 +714,8 @@ function evaluateV13Race(race, dateISO) {
     if (!r.provenGoing) reasons.push("unprovenGoing");
     if (r.daysSinceLastRun !== null) {
       const limit = race.code === "Flat" || race.code === "AW" ? 60 : 90;
-      if (r.daysSinceLastRun >= limit && !r.provenBreakForm) reasons.push(`layoff=${r.daysSinceLastRun}d`);
+      const breakOk = r.provenBreakForm && !(race.code === "AW" || race.code === "Flat");
+if (r.daysSinceLastRun >= limit && !breakOk) reasons.push(`layoff=${r.daysSinceLastRun}d`);
     }
 
     if (r.age !== null) {
