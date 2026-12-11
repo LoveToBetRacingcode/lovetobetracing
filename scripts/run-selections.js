@@ -23,7 +23,7 @@ const FETCH_STAGGER_MS = 900;
 const MAX_RETRIES = 3;
 const RP_BASE = ["https://www.racingpost.com", "racecards"].join("/");
 const UK_COURSES = new Set([
-  "aintree", "ascot", "ayr", "bangor-on-dee", "bangor", "bath", "beverley",
+  "aintree", "ascot", "ayr", "bangor-on-dee", "bangor on dee", "bath", "beverley",
   "brighton", "carlisle", "cartmel", "catterick", "chelmsford", "chelmsford city",
   "cheltenham", "chepstow", "chester", "doncaster", "epsom", "epsom downs",
   "exeter", "fakenham", "ffos las", "fontwell", "fontwell park", "goodwood",
@@ -667,6 +667,7 @@ function evaluateV13Race(race, dateISO) {
 
   // Chases: Class 2–3 ONLY, strictly 2m to 2m5f (15.5f to 21.2f)
   if (race.code === "Chase") {
+    if (/veterans'?/i.test(race.title)) return null;
     if (race.raceClass > 3) {
       console.log(`  -> Skipped Class ${race.raceClass} Chase (Chases restricted to Class 2–3 only)`);
       return null;
