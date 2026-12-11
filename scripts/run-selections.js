@@ -755,7 +755,8 @@ function evaluateV13Race(race, dateISO) {
   if (tsValues.length === 0 || rprValues.length === 0) return null;
 
   const top2TsCut = tsValues[Math.min(1, tsValues.length - 1)];
-  const top3RprCut = rprValues[Math.min(2, rprValues.length - 1)];
+  const allRprs = race.runners.map((r) => r.adjRPR).filter((v) => v > 0).sort((a, b) => b - a);
+  const top3RprCut = allRprs[Math.min(2, allRprs.length - 1)];
   const top2TsCount = race.runners.filter((r) => r.adjTS >= top2TsCut).length;
   const top3RprCount = race.runners.filter((r) => r.adjRPR >= top3RprCut).length;
 
