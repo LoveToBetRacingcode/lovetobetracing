@@ -3,7 +3,7 @@ name: Love To Bet - V13 Daily Selections
 on:
   schedule:
         # Runs daily at 08:47 UTC (08:47 GMT / 09:47 BST)
-    - cron: '47 8 * * *'
+    - cron: '0 6 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
