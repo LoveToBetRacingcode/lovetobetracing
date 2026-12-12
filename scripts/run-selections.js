@@ -365,7 +365,9 @@ function parseBettingForecastFromText(text) {
 }
 function parseRunnerBlock(blockLines, forecastMap) {
   const joined = blockLines.join(" | ");
-  const isNonRunner = /(?:^|\|\s*)NR(?:\s*\(\d+\))?(?:\s*\||$)|\bNON[- ]RUNNER\b/i.test(joined);
+  const headJoined = blockLines.slice(0, 12).join(" | ");
+  const isNonRunner = /(?:^|\|\s*)NR(?:\s*\(\d+\))?(?:\s*\||$)|\bNON[- ]RUNNER\b/i.test(headJoined);
+
 
   let orVal = 0;
   let tsVal = 0;
@@ -662,7 +664,8 @@ function evaluateV13Race(race, dateISO) {
 
   const f = race.distanceFurlongs;
   const month = getUKMonth(dateISO);
-  if (f !== null && f >= 12.0 && fieldSize > 10) return null;
+  const is3mHurdlePocket = race.code === "Hurdle" && race.raceClass <= 3 && f !== null && f >= 24.0 && f <= 24.5;
+  if (f !== null && f >= 12.0 && !is3mHurdlePocket && fieldSize > 10) return null;
   if (race.code === "AW" && f !== null && f <= 6.5 && fieldSize > 10) return null;
 
   // Chases: Class 2–3 ONLY, strictly 2m to 2m5f (15.5f to 21.2f)
@@ -672,15 +675,15 @@ function evaluateV13Race(race, dateISO) {
       console.log(`  -> Skipped Class ${race.raceClass} Chase (Chases restricted to Class 2–3 only)`);
       return null;
     }
-    if (f !== null && (f < 15.5 || f > 21.2)) {
+    if (f !== null && (f < 15.5 || f > 21.0)) {
       console.log(`  -> Skipped Chase distance: ${f}f (strictly 2m–2m5f / 15.5f–21.2f only)`);
       return null;
     }
   }
 
   // Hurdles: Class 2–4, strictly 2m to 2m5f (15.5f to 21.2f)
-  if (race.code === "Hurdle" && f !== null && (f < 15.5 || f > 21.2)) {
-    console.log(`  -> Skipped Hurdle distance: ${f}f (strictly 2m–2m5f / 15.5f–21.2f only)`);
+  if (race.code === "Hurdle" && f !== null && ((f < 15.5 || f > 21.0) && !(is3mHurdlePocket && fieldSize <= 12))) {
+  console.log(`  -> Skipped Hurdle distance: ${f}f (strictly 2m–2m5f / 15.5f–21.2f only)`);
     return null;
   }
 
