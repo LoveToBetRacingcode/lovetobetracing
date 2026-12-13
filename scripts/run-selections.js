@@ -274,7 +274,7 @@ function htmlToLines(html) {
     .replace(/<style[\s\S]*?<\/style>/gi, "\n")
     .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
     .replace(/<(?:br|\/p|\/div|\/li|\/tr|\/td|\/th|\/h[1-6]|\/section|\/article|\/header)[^>]*>/gi, "\n")
-    .replace(/<[^>]+>/g, " ");
+    .replace(/<(?:i|em)\b[^>]*>/gi, "[[I]]").replace(/<\/(?:i|em)>/gi, "[[/I]]").replace(/<[^>]+>/g, " ");
   return decodeEntities(cleaned)
     .split(/\r?\n/)
     .map((l) => l.replace(/\s+/g, " ").trim())
@@ -391,7 +391,7 @@ function parseRunnerBlock(blockLines, forecastMap) {
   let draw = null;
   let form = "";
 
-  for (const line of blockLines) {
+    for (const rawLine of blockLines) { const line = rawLine.replace(/\[\[\/?I\]\]/g, "");
     if (!saddleNo && /^\d{1,2}$/.test(line)) {
       saddleNo = parseInt(line, 10);
       continue;
@@ -402,7 +402,8 @@ function parseRunnerBlock(blockLines, forecastMap) {
     }
     // Form figures never contain "/" (which is odds like 11/2)
     if (!form && !line.includes("/") && /^[0-9PUFBDRO\-]{2,12}$/i.test(line) && !/^\d{1,2}$/.test(line)) {
-      form = line;
+            form = line;
+      var hasItalicLto = /\[\[I\]\][^\[\]]+\[\[\/I\]\]\s*$/.test(rawLine);
       continue;
     }
       // Exclude colour+sex abbreviations & spaced form lines like "P 7 P - 5 5 D"
@@ -519,7 +520,7 @@ if (ltoRowMatch) {
   const returningWinningJockey = /\b(?:Winning\s*jockey\s*returns|Jockey\s*won\s*on)\b/i.test(joined);
 
   return {
-    name: horseName, isNonRunner, saddleNo, draw, form, ltoFigure, ltoClass, ltoOR,
+    name: horseName, isNonRunner, saddleNo, draw, form, ltoFigure, hasItalicLto: Boolean(hasItalicLto), ltoClass, ltoOR,
     ltoClaim, ltoRaceType, ltoDistanceFurlongs, age, sex, weightLbs, daysSinceLastRun, or: orVal,
     ts: tsVal, rpr: rprVal, adjTS, adjRPR, cd, c, d, jockey, jockeyClaim,
     trainer, trainerRTF, postdataTr, postdataFo, runStyle, provenGoing,
@@ -697,6 +698,7 @@ function evaluateV13Race(race, dateISO) {
     if (r.sex === "f" || r.sex === "m") reasons.push(`sex=${r.sex}`);
     if (r.ltoRaceType && !/handicap/i.test(r.ltoRaceType)) reasons.push(`ltoType=${r.ltoRaceType}`);
     if (r.ltoClass !== null && r.ltoClass - race.raceClass >= 2) reasons.push(`classJump=${r.ltoClass}->${race.raceClass}`);
+    if (r.hasItalicLto) reasons.push(`italicLto=${r.form}`);
     if (r.ltoFigure && /^[PUFBDRO0\-]$/.test(r.ltoFigure)) reasons.push(`ltoFig=${r.ltoFigure}`);
     if (/11/.test(r.form)) reasons.push(`hatTrick=${r.form}`);
     if (f !== null && r.ltoDistanceFurlongs !== null && (f - r.ltoDistanceFurlongs >= 2.0) && !r.d && !r.cd) {
