@@ -574,9 +574,9 @@ function parseSingleRaceChunk(html, url) {
   const classMatch = headerScope.match(/\(\s*Class\s*([1-7])\s*\)/i) || headerScope.match(/\bClass\s*([1-7])\b/i);
   if (classMatch) raceClass = parseInt(classMatch[1], 10);
 
-  const isHandicap = /\bhandicap\b|\bhcap\b|\bnursery\b/i.test(headerScope);
+  const isHandicap = /\bhandicap\b|\bhcap\b/i.test(headerScope);
   const isDivided = /\b(?:div|division)\s*(?:1|2|i|ii)\b/i.test(headerScope);
-  const isMaresOnly = /\b(?:fillies'?|mares'?)\b/i.test(raceTitle);
+  const isMaresOnly = /\b(?:fillies'?|mares'?)\b/i.test(raceTitle) || /\bnursery\b/i.test(headerScope) || /\(\s*2yo\b/i.test(headerScope);
   const isNovice = /\bnovices'?\b/i.test(raceTitle);
 
   let distanceText = "";
@@ -734,12 +734,8 @@ if (r.daysSinceLastRun >= limit && !breakOk) reasons.push(`layoff=${r.daysSinceL
 
     if (r.postdataTr === "X" && !r.cd) reasons.push("postdataTr=X");
 
-    if (!r.oddsDec) reasons.push("missingOdds");
-    if (r.oddsDec !== null) {
-      if (r.oddsDec < 3.25) reasons.push(`odds<9/4(${r.oddsFrac})`);
-      if (r.oddsDec > 26.0) reasons.push(`odds>25/1(${r.oddsFrac})`);
-    }
-
+    // Odds gate moved after Top-2 TS & Top-3 RPR tier qualification
+    
     const isProminent = r.runStyle === "Led" || r.runStyle === "Tracked Leaders";
     if (race.code === "Flat" && fieldSize >= 9 && !isProminent) reasons.push(`pace=${r.runStyle}`);
     if (race.code === "AW" && ((f !== null && f <= 7.5) || fieldSize >= 9) && !isProminent) reasons.push(`pace=${r.runStyle}`);
@@ -781,9 +777,14 @@ if (r.daysSinceLastRun >= limit && !breakOk) reasons.push(`layoff=${r.daysSinceL
     const hitsTop2TS = tsTier <= 2;
     const hitsTop3RPR = rprTier <= 3;
 
-    // Both GOLD and SILVER strictly require Top-2 Adj TS AND Top-3 Adj RPR
+     // Both GOLD and SILVER strictly require Top-2 Adj TS AND Top-3 Adj RPR
     if (!hitsTop2TS || !hitsTop3RPR) {
       console.log(`  [TIER] ${r.name}: TS_Tier=${tsTier} RPR_Tier=${rprTier} -> Excluded (must hit BOTH Top-2 TS and Top-3 RPR)`);
+      continue;
+    }
+    
+    if (!r.oddsDec || r.oddsDec < 3.25 || r.oddsDec > 26.0) {
+      console.log(`  [ODDS] ${r.name}: TS_Tier=${tsTier} RPR_Tier=${rprTier} Odds=${r.oddsFrac || "-"} -> Excluded (outside 9/4–25/1 window)`);
       continue;
     }
 
@@ -966,10 +967,9 @@ async function main() {
     const html = fs.readFileSync(filePath, "utf8");
     const chunks = splitMeetingHtmlIntoRaceChunks(html, `${RP_BASE}/0/offline/${dateISO}/999999`);
     for (const chunk of chunks) {
-      const race = parseSingleRaceChunk(chunk.html, chunk.url);
-      console.log(`Parsed ${race.course} ${race.time}: class=${race.raceClass}, hcap=${race.isHandicap}, code=${race.code}, dist=${race.distanceText}, runners=${race.runners.length}/${race.declaredRunners}`);
-      parsedRaces.push(race);
-    }
+            const race = parseSingleRaceChunk(chunk.html, chunk.url);
+        if (!race.raceClass || race.runners.length === 0) { console.log(`  [SKIP-PARSE] ${chunk.url} -> class=${race.raceClass}, runners=${race.runners.length}`); continue; }
+
     } else {
     const indexUrl = `${RP_BASE}/${dateISO}`;
     console.log(`Fetching UK racecards index: ${indexUrl}`);
