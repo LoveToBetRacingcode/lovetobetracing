@@ -571,7 +571,8 @@ function parseSingleRaceChunk(html, url) {
   }
 
   let raceClass = null;
-  const classScope = lines.slice(0, 160).join(" "); const classMatch = classScope.match(/\(\s*Class\s*([1-7])\s*\)/i) || classScope.match(/\bClass\s*([1-7])\b/i);
+  const classScope = lines.join(" ");
+  const classMatch = classScope.match(/\(\s*Class\s*([1-7])\s*\)/i) || classScope.match(/\bClass\s*([1-7])\b/i);
   if (classMatch) raceClass = parseInt(classMatch[1], 10);
 
   const isHandicap = /\bhandicap\b|\bhcap\b/i.test(headerScope);
