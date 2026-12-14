@@ -966,11 +966,12 @@ async function main() {
     console.log(`[OFFLINE MODE] Reading local HTML: ${filePath}`);
     const html = fs.readFileSync(filePath, "utf8");
     const chunks = splitMeetingHtmlIntoRaceChunks(html, `${RP_BASE}/0/offline/${dateISO}/999999`);
-    for (const chunk of chunks) {
-            const race = parseSingleRaceChunk(chunk.html, chunk.url);
-        if (!race.raceClass || race.runners.length === 0) { console.log(`  [SKIP-PARSE] ${chunk.url} -> class=${race.raceClass}, runners=${race.runners.length}`); continue; }
+        for (const chunk of chunks) {
+      const race = parseSingleRaceChunk(chunk.html, chunk.url);
+      if (race.raceClass && race.runners.length > 0) parsedRaces.push(race);
+    }
+  } else {
 
-    } else {
     const indexUrl = `${RP_BASE}/${dateISO}`;
     console.log(`Fetching UK racecards index: ${indexUrl}`);
     const indexHtml = await fetchViaScraperAPI(indexUrl);
@@ -982,7 +983,7 @@ async function main() {
       let added = 0;
       for (const chunk of chunks) {
         const race = parseSingleRaceChunk(chunk.html, chunk.url);
-        if (!race.raceClass || race.runners.length === 0) continue;
+        if (!race.raceClass || race.runners.length === 0) { console.log(`  [SKIP-PARSE] ${chunk.url} -> class=${race.raceClass}, runners=${race.runners.length}`); continue; }
         const key = `${normalizeCourse(race.course)}|${race.time}`;
         if (seenRaceKeys.has(key)) continue;
         seenRaceKeys.add(key);
