@@ -575,16 +575,16 @@ function parseSingleRaceChunk(html, url) {
   const classMatch = classScope.match(/\(\s*Class\s*([1-7])\s*\)/i) || classScope.match(/\bClass\s*([1-7])\b/i);
   if (classMatch) raceClass = parseInt(classMatch[1], 10);
 
-  const isHandicap = /\bhandicap\b|\bhcap\b/i.test(headerScope);
-  const isDivided = /\b(?:div|division)\s*(?:1|2|i|ii)\b/i.test(headerScope);
-  const isMaresOnly = /\b(?:fillies'?|mares'?)\b/i.test(raceTitle) || /\bnursery\b/i.test(headerScope) || /\(\s*2yo\b/i.test(headerScope);
+  const isHandicap = /\bhandicap\b|\bhcap\b/i.test(classScope);
+  const isDivided = /\b(?:div|division)\s*(?:1|2|i|ii)\b/i.test(classScope);
+  const isMaresOnly = /\b(?:fillies'?|mares'?)\b/i.test(raceTitle) || /\bnursery\b/i.test(classScope) || /\(\s*2yo\b/i.test(classScope);
   const isNovice = /\bnovices'?\b/i.test(raceTitle);
 
   let distanceText = "";
   let distanceFurlongs = null;
-  for (const line of lines.slice(0, 55)) {
-    const dm = line.match(/\b(\d+m(?:\s*\d+(?:½|\.5)?f)?(?:\s*\d+y)?|\d+(?:½|\.5)?f(?:\s*\d+y)?)\b/i);
-    if (dm) {
+  for (const line of lines.slice(0, 180)) {
+  const dm = line.match(/\b(\d+m(?:\s*\d+(?:½|\.5)?f)?(?:\s*\d+y)?|\d+(?:½|\.5)?f(?:\s*\d+y)?)\b/i);
+  if (dm) {
       const f = parseDistanceToFurlongs(dm[1]);
       if (f && f >= 5 && f <= 36) {
         distanceText = dm[1];
