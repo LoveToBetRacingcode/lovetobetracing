@@ -166,20 +166,26 @@ async function fetchViaScraperAPI(targetUrl) {
       if (await acceptBtn.isVisible({ timeout: 2000 }).catch(() => false)) {
         await acceptBtn.click().catch(() => {});
       }
-            // Expand all collapsed meeting drawers on the racecards index page
-      const expandAllBtn = page.locator('button:has-text("Expand All"), [data-test-selector="RC-expandAll"]');
-      if (await expandAllBtn.first().isVisible({ timeout: 1500 }).catch(() => false)) {
-        await expandAllBtn.first().click().catch(() => {});
-        await page.waitForTimeout(1000);
-      }
-      // Wait for racecard runner rows or meeting cards to hydrate in Next.js
-      await page
-        .waitForSelector('[data-test-selector*="RC-"], [class*="RC-runnerRow"], [class*="rp-racecard"]', {
-          timeout: 12000
-        })
-        .catch(() => {});
+               // Wait for at least one racecard meeting link to hydrate in Next.js
+   await page
+     .waitForSelector('a[href*="/racecards/"]', { timeout: 15000 })
+     .catch(() => {});
 
-      const html = await page.content();
+   // Expand all collapsed meeting drawers on the racecards index page
+   const expandAllBtn = page.locator('button:has-text("Expand All"), [data-test-selector="RC-expandAll"]');
+   if (await expandAllBtn.first().isVisible({ timeout: 2500 }).catch(() => false)) {
+     await expandAllBtn.first().click().catch(() => {});
+     await page.waitForTimeout(1500);
+   }
+
+   // Wait for racecard runner rows or meeting cards to hydrate in Next.js
+   await page
+     .waitForSelector('[data-test-selector*="RC-"], [class*="RC-runnerRow"], [class*="rp-racecard"], a[href*="/2026-"]', {
+       timeout: 12000
+     })
+     .catch(() => {});
+
+   const html = await page.content();
       if (!html || html.length < 5000) {
         throw new Error(`Short HTML (${html ? html.length : 0} bytes) on ${targetUrl}`);
       }
