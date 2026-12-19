@@ -1,5 +1,5 @@
 // scripts/run-selections.js
-// Love To Bet (lovetobetracing.com) — Class 2–4 Handicap System (V13 — Final Master Edition)
+// Love To Bet (lovetobetracing.com) — Class 2–4 Handicap System (V14 — Final Master Edition)
 
 import fs from "fs";
 import path from "path";
@@ -649,12 +649,121 @@ function parseSingleRaceChunk(html, url) {
     declaredRunners, nonRunnersCount: nonRunners.length, runners: activeRunners
   };
 }
-function evaluateV13Race(race, dateISO) {
+async function scrapeV14RaceExtras(raceUrl) {
+  const baseUrl = raceUrl.replace(/\/all-races$/, "").replace(/\/$/, "");
+  if (!/\/\d+$/.test(baseUrl)) {
+    return { postdataLeaders: [], postdataScores: {}, runnerForms: {} };
+  }
+
+  const context = await getPlaywrightContext();
+  const page = await context.newPage();
+  const postdataScores = {};
+  const runnerForms = {};
+
+  try {
+    // 1. Postdata Tab
+    await page.goto(`${baseUrl}/postdata`, { waitUntil: "domcontentloaded", timeout: 25000 });
+    await page.waitForTimeout(800);
+    const pdData = await page.evaluate(() => {
+      const out = {};
+      document.querySelectorAll('[data-test-selector="postdata-row"], table tbody tr').forEach((row) => {
+        const nameEl = row.querySelector('[data-test-selector="horse-name"], a[href*="/profile/horse/"]');
+        if (!nameEl) return;
+        const name = nameEl.textContent.trim().replace(/\s*\([A-Z]{2,3}\)\s*$/, "").toLowerCase();
+        const ticks = row.querySelectorAll('[class*="tick"], [class*="positive"], svg[data-icon="check"]').length;
+        out[name] = ticks;
+      });
+      return out;
+    });
+    Object.assign(postdataScores, pdData);
+
+    // 2. Form Tab (field sizes + course RPRs for PRB)
+    await page.goto(`${baseUrl}/form`, { waitUntil: "domcontentloaded", timeout: 25000 });
+    await page.waitForTimeout(800);
+    const formData = await page.evaluate(() => {
+      const out = {};
+      document.querySelectorAll('[data-test-selector="runner-form-container"], .rp-horseTable__mainRow').forEach((block) => {
+        const nameEl = block.querySelector('[data-test-selector="horse-name"], a[href*="/profile/horse/"]');
+        if (!nameEl) return;
+        const name = nameEl.textContent.trim().replace(/\s*\([A-Z]{2,3}\)\s*$/, "").toLowerCase();
+        const pastRuns = [];
+        block.querySelectorAll('tbody tr, [data-test-selector="form-row"]').forEach((r) => {
+          const text = r.textContent.replace(/\s+/g, " ").trim();
+          const posMatch = text.match(/\b(\d+|PU|F|UR|BD|RO|RR)\s*\/\s*(\d+)\b/);
+          if (!posMatch) return;
+          const courseEl = r.querySelector('a[href*="/results/"], [data-test-selector="course-name"]');
+          const rprEl = r.querySelector('[data-test-selector="rpr"]');
+          pastRuns.push({
+            pos: posMatch[1],
+            runners: parseInt(posMatch[2], 10),
+            course: courseEl ? courseEl.textContent.trim() : "",
+            rpr: rprEl ? parseInt(rprEl.textContent.trim(), 10) || 0 : 0
+          });
+        });
+        out[name] = pastRuns;
+      });
+      return out;
+    });
+    Object.assign(runnerForms, formData);
+  } catch (err) {
+    console.warn(`[V14 Extras] Skipped extras for ${baseUrl}: ${err.message}`);
+  } finally {
+    await page.close().catch(() => {});
+  }
+
+  let maxTicks = 0;
+  for (const val of Object.values(postdataScores)) {
+    if (val > maxTicks) maxTicks = val;
+  }
+  const postdataLeaders = maxTicks > 0
+    ? Object.keys(postdataScores).filter((k) => postdataScores[k] === maxTicks)
+    : [];
+
+  return { postdataLeaders, postdataScores, runnerForms };
+}
+
+function computePrbStats(runs, currentCourse, overallRpr) {
+  const valid = (runs || []).filter((r) => r.runners && r.runners > 1);
+  if (valid.length === 0) {
+    return { rollingPrb: null, lastRunPrb: null, coursePrb: null, badCourseForm: false };
+  }
+
+  const singlePrb = (run) => {
+    const pos = parseInt(run.pos, 10);
+    if (isNaN(pos) || pos <= 0) return 0;
+    return ((run.runners - pos) / (run.runners - 1)) * 100;
+  };
+
+  const prbs = valid.map(singlePrb);
+  const lastRunPrb = prbs[0];
+  const recent = prbs.slice(0, 5);
+  const rollingPrb = recent.reduce((a, b) => a + b, 0) / recent.length;
+
+  const normCourse = normalizeCourse(currentCourse);
+  const courseRuns = valid.filter((r) => normalizeCourse(r.course) === normCourse);
+  let coursePrb = null;
+  let badCourseForm = false;
+
+  if (courseRuns.length >= 2) {
+    const cPrbs = courseRuns.map(singlePrb);
+    coursePrb = cPrbs.reduce((a, b) => a + b, 0) / cPrbs.length;
+    const maxCourseRpr = Math.max(...courseRuns.map((r) => r.rpr || 0));
+    if (coursePrb < 35 || (overallRpr > 0 && maxCourseRpr > 0 && overallRpr - maxCourseRpr >= 15)) {
+      badCourseForm = true;
+    }
+  }
+
+  return { rollingPrb, lastRunPrb, coursePrb, badCourseForm };
+}
+async function evaluateV14Race(race, dateISO) {
   if (!UK_COURSES.has(normalizeCourse(race.course))) return null;
   if (!race.isHandicap) return null;
   if (!race.raceClass || race.raceClass < 2 || race.raceClass > 4) return null;
 
-  console.log(`\n[V13 Audit] ${race.course} ${race.time} — ${race.title} (Class ${race.raceClass}, ${race.code}, ${race.distanceText}, Going: ${race.going}, Active: ${race.runners.length}/${race.declaredRunners})`);
+  // 1. Chases excluded FULL STOP; Flat excluded outside turf season
+  if (race.code === "Chase" || race.code === "Flat") return null;
+
+  console.log(`\n[V14 Audit] ${race.course} ${race.time} — ${race.title} (Class ${race.raceClass}, ${race.code}, ${race.distanceText}, Going: ${race.going}, Active: ${race.runners.length}/${race.declaredRunners})`);
 
   if (race.isDivided || race.isMaresOnly || race.isNovice) {
     console.log(`  -> Skipped race: divided=${race.isDivided}, mares=${race.isMaresOnly}, novice=${race.isNovice}`);
@@ -665,34 +774,54 @@ function evaluateV13Race(race, dateISO) {
   if (fieldSize < 5) return null;
 
   const f = race.distanceFurlongs;
-  const month = getUKMonth(dateISO);
-  const is3mHurdlePocket = race.code === "Hurdle" && race.raceClass <= 3 && f !== null && f >= 24.0 && f <= 24.5;
-  if (f !== null && f >= 12.0 && !is3mHurdlePocket && fieldSize > 10) return null;
-  if (race.code === "AW" && f !== null && f <= 6.5 && fieldSize > 10) return null;
+  if (f === null) return null;
 
-  // Chases: Class 2–3 ONLY, strictly 2m to 2m5f (15.5f to 21.2f)
-  if (race.code === "Chase") {
-    if (/veterans'?/i.test(race.title)) return null;
-    if (race.raceClass > 3) {
-      console.log(`  -> Skipped Class ${race.raceClass} Chase (Chases restricted to Class 2–3 only)`);
+  // 2. Hurdles: 1m7½f–2m1f (Class 2-4, no max); 2m3f–2m5f (Class 2-3, no max); 3m–3m½f (Class 2-3, 12 max)
+  if (race.code === "Hurdle") {
+    const isTwoMile = f >= 15.0 && f <= 17.5;
+    const isMidDist = f >= 18.8 && f <= 21.2;
+    const isThreeMile = f >= 23.8 && f <= 24.7;
+
+    if (isTwoMile) {
+      if (race.raceClass > 4) return null;
+    } else if (isMidDist) {
+      if (race.raceClass > 3) {
+        console.log(`  -> Skipped Class ${race.raceClass} mid-distance Hurdle (Class 2-3 only)`);
+        return null;
+      }
+    } else if (isThreeMile) {
+      if (race.raceClass > 3 || fieldSize > 12) {
+        console.log(`  -> Skipped 3m Hurdle (Class ${race.raceClass}, runners=${fieldSize}; max 12 & Class 2-3 only)`);
+        return null;
+      }
+    } else {
+      console.log(`  -> Skipped Hurdle distance: ${f}f`);
       return null;
     }
-    if (f !== null && (f < 15.5 || f > 21.0)) {
-      console.log(`  -> Skipped Chase distance: ${f}f (strictly 2m–2m5f / 15.5f–21.2f only)`);
-      return null;
+  }
+
+  // 3. AW: 5f-6f (Class 2-3, 10 max); 1m (Class 2-4, no max); all other distances (Class 2-3, no max)
+  if (race.code === "AW") {
+    const isSprint = f >= 5.0 && f <= 6.5;
+    const isOneMile = f >= 7.8 && f <= 8.5;
+
+    if (isSprint) {
+      if (race.raceClass > 3 || fieldSize > 10) {
+        console.log(`  -> Skipped AW Sprint (${f}f, Class ${race.raceClass}, runners=${fieldSize})`);
+        return null;
+      }
+    } else if (isOneMile) {
+      if (race.raceClass > 4) return null;
+    } else {
+      if (race.raceClass > 3) {
+        console.log(`  -> Skipped Class ${race.raceClass} AW race (Class 2-3 only outside 1m)`);
+        return null;
+      }
     }
   }
 
-  // Hurdles: Class 2–4, strictly 2m to 2m5f (15.5f to 21.2f)
-  if (race.code === "Hurdle" && f !== null && ((f < 15.5 || f > 21.0) && !(is3mHurdlePocket && fieldSize <= 12))) {
-  console.log(`  -> Skipped Hurdle distance: ${f}f (strictly 2m–2m5f / 15.5f–21.2f only)`);
-    return null;
-  }
-
-  if (f !== null) {
-    if (race.code === "Flat" && (f < 7 || f > 16)) return null;
-    if (race.code === "AW" && (f < 5 || f > 16)) return null;
-  }
+  // Fetch Postdata & Form PRB extras only for eligible races
+  const extras = await scrapeV14RaceExtras(race.url);
 
   const surviving = race.runners.filter((r) => {
     const reasons = [];
@@ -700,11 +829,14 @@ function evaluateV13Race(race, dateISO) {
     if (r.ltoRaceType && !/handicap/i.test(r.ltoRaceType)) reasons.push(`ltoType=${r.ltoRaceType}`);
     if (r.ltoClass !== null && r.ltoClass - race.raceClass >= 2) reasons.push(`classJump=${r.ltoClass}->${race.raceClass}`);
     if (r.hasItalicLto) reasons.push(`italicLto=${r.form}`);
-    if (r.ltoFigure && /^[PUFBDRO0\-]$/.test(r.ltoFigure)) reasons.push(`ltoFig=${r.ltoFigure}`);
+
+    // Tailed-off / non-completer last run (8th or worse)
+    if (r.ltoFigure && /^[890PUFBDRO\-]$/.test(r.ltoFigure)) reasons.push(`tailedOffLto=${r.ltoFigure}`);
     if (/11/.test(r.form)) reasons.push(`hatTrick=${r.form}`);
-    if (f !== null && r.ltoDistanceFurlongs !== null && (f - r.ltoDistanceFurlongs >= 2.0) && !r.d && !r.cd) {
-  reasons.push(`unprovenStepUp=+${(f - r.ltoDistanceFurlongs).toFixed(1)}f(noD)`);
-}
+
+    if (f !== null && r.ltoDistanceFurlongs !== null && f - r.ltoDistanceFurlongs >= 2.0 && !r.d && !r.cd) {
+      reasons.push(`unprovenStepUp=+${(f - r.ltoDistanceFurlongs).toFixed(1)}f(noD)`);
+    }
 
     if (r.or > 0 && r.ltoOR !== null && r.ltoOR > 0) {
       const netWeightShift = (r.or - r.ltoOR) + ((r.ltoClaim || 0) - (r.jockeyClaim || 0));
@@ -718,36 +850,43 @@ function evaluateV13Race(race, dateISO) {
     }
 
     if (!r.provenGoing) reasons.push("unprovenGoing");
+
+    // 60d AW / 90d Hurdle layoff + seasonal break (-) check
+    const hasSeasonalBreak = /-\s*[0-9A-Z]?$/.test(r.form) && r.daysSinceLastRun !== null && r.daysSinceLastRun >= 60;
+    if (hasSeasonalBreak && !r.provenBreakForm) reasons.push(`seasonalBreakNoRecord=${r.daysSinceLastRun}d`);
+
     if (r.daysSinceLastRun !== null) {
-      const limit = race.code === "Flat" || race.code === "AW" ? 60 : 90;
-      const breakOk = r.provenBreakForm && !(race.code === "AW" || race.code === "Flat");
-if (r.daysSinceLastRun >= limit && !breakOk) reasons.push(`layoff=${r.daysSinceLastRun}d`);
+      const limit = race.code === "AW" ? 60 : 90;
+      const breakOk = r.provenBreakForm && race.code !== "AW";
+      if (r.daysSinceLastRun >= limit && !breakOk) reasons.push(`layoff=${r.daysSinceLastRun}d`);
     }
 
     if (r.age !== null) {
-      if (race.code === "Flat" && r.age >= 7) reasons.push(`age=${r.age}`);
       if (race.code === "AW" && r.age >= 8) reasons.push(`age=${r.age}`);
       if (race.code === "Hurdle" && (r.age >= 9 || r.age < 5)) reasons.push(`age=${r.age}`);
-      if (race.code === "Chase" && (r.age >= 10 || (r.age === 5 && month >= 2) || r.age < 6 || r.age > 8)) {
-        reasons.push(`age=${r.age}`);
-      }
     }
 
-    if (r.postdataTr === "X" && !r.cd) reasons.push("postdataTr=X");
+    // PRB & Course Form check
+    const pastRuns = extras.runnerForms[r.name.toLowerCase()] || [];
+    r.prb = computePrbStats(pastRuns, race.course, r.adjRPR);
+    if (r.prb.lastRunPrb !== null && r.prb.lastRunPrb < 40) {
+      reasons.push(`lowLastPRB=${r.prb.lastRunPrb.toFixed(0)}%`);
+    }
+    if (r.prb.badCourseForm) {
+      reasons.push(`poorCourseForm(PRB=${r.prb.coursePrb?.toFixed(0)}%)`);
+    }
 
-    // Odds gate moved after Top-2 TS & Top-3 RPR tier qualification
-    
-    const isProminent = r.runStyle === "Led" || r.runStyle === "Tracked Leaders";
-    if (race.code === "Flat" && fieldSize >= 9 && !isProminent) reasons.push(`pace=${r.runStyle}`);
-    if (race.code === "AW" && ((f !== null && f <= 7.5) || fieldSize >= 9) && !isProminent) reasons.push(`pace=${r.runStyle}`);
-    if (race.code === "Hurdle" && fieldSize >= 12 && !isProminent) reasons.push(`pace=${r.runStyle}`);
-    if (race.code === "Chase" && fieldSize >= 9 && !isProminent) reasons.push(`pace=${r.runStyle}`);
+    // Pace rule: Mid-Division is allowed; Held Up eliminated only in larger fields (9+ AW, 11+ Hurdles)
+    const isHeldUp = r.runStyle === "Held Up";
+    if (race.code === "AW" && fieldSize >= 9 && isHeldUp) reasons.push(`pace=${r.runStyle}(${fieldSize}run)`);
+    if (race.code === "Hurdle" && fieldSize >= 11 && isHeldUp) reasons.push(`pace=${r.runStyle}(${fieldSize}run)`);
 
     if (reasons.length > 0) {
       console.log(`  [OUT] ${r.name} (OR:${r.or} TS:${r.adjTS} RPR:${r.adjRPR} CD:${r.cd} Odds:${r.oddsFrac || "-"}) -> ${reasons.join(", ")}`);
       return false;
     }
-    console.log(`  [IN]  ${r.name} (OR:${r.or} TS:${r.adjTS} RPR:${r.adjRPR} CD:${r.cd} Odds:${r.oddsFrac || "-"})`);
+    const prbStr = r.prb.rollingPrb !== null ? `${r.prb.rollingPrb.toFixed(0)}%` : "N/A";
+    console.log(`  [IN]  ${r.name} (OR:${r.or} TS:${r.adjTS} RPR:${r.adjRPR} PRB:${prbStr} CD:${r.cd} Odds:${r.oddsFrac || "-"})`);
     return true;
   });
 
@@ -768,45 +907,47 @@ if (r.daysSinceLastRun >= limit && !breakOk) reasons.push(`layoff=${r.daysSinceL
     return null;
   }
 
-  const soleLeaderCount = race.runners.filter((r) => r.runStyle === "Led").length;
   const graded = [];
-
   for (const r of surviving) {
     if (r.postdataFo === "X") continue;
     const tsTier = r.adjTS === tsValues[0] ? 1 : r.adjTS >= top2TsCut ? 2 : 99;
     const rprTier = r.adjRPR === rprValues[0] ? 1 : rprValues[1] && r.adjRPR === rprValues[1] ? 2 : r.adjRPR >= top3RprCut ? 3 : 99;
-    const hitsTop2TS = tsTier <= 2;
-    const hitsTop3RPR = rprTier <= 3;
+    if (tsTier > 2 || rprTier > 3) continue;
 
-     // Both GOLD and SILVER strictly require Top-2 Adj TS AND Top-3 Adj RPR
-    if (!hitsTop2TS || !hitsTop3RPR) {
-      console.log(`  [TIER] ${r.name}: TS_Tier=${tsTier} RPR_Tier=${rprTier} -> Excluded (must hit BOTH Top-2 TS and Top-3 RPR)`);
-      continue;
-    }
-    
     if (!r.oddsDec || r.oddsDec < 3.25 || r.oddsDec > 26.0) {
-      console.log(`  [ODDS] ${r.name}: TS_Tier=${tsTier} RPR_Tier=${rprTier} Odds=${r.oddsFrac || "-"} -> Excluded (outside 9/4–25/1 window)`);
+      console.log(`  [ODDS] ${r.name}: TS_Tier=${tsTier} RPR_Tier=${rprTier} Odds=${r.oddsFrac || "-"} -> Excluded`);
       continue;
     }
 
-       const triggers = [];
-    const hasTriggerA = (r.runStyle === "Led" && soleLeaderCount === 1) || (r.runStyle === "Tracked Leaders" && soleLeaderCount === 2);
+    const triggers = [];
+    // Trigger A: All prominent / tracked leaders / chased leaders styles
+    const hasTriggerA = r.runStyle === "Led" || r.runStyle === "Tracked Leaders";
     if (hasTriggerA) triggers.push("Trigger A (Pace Edge)");
+
     const hasTriggerB = Boolean(r.cd || r.d || r.c);
     if (hasTriggerB) {
       triggers.push(r.cd || (r.c && r.d) ? "Trigger B (Proven CD / C+D)" : r.d ? "Trigger B (Distance Winner)" : "Trigger B (Course Winner)");
     }
+
     if (r.returningWinningJockey || r.jockeyClaim >= 3) triggers.push("Trigger C (Jockey/Claim)");
+
     if ((r.ltoClass !== null && r.ltoClass <= race.raceClass) || (r.ltoClass === null && r.or > 0)) {
       triggers.push(r.ltoClass !== null && r.ltoClass < race.raceClass ? "Trigger D (Class Drop)" : "Trigger D (Same Class / Handicapper)");
     }
-          
+
     if (/staying on|ran on|strong finish/i.test(r.form)) triggers.push("Trigger E (Step-Up)");
-    if (r.postdataTr === "TICK") triggers.push("Trigger F (Hot Stable)");
+
+    // Trigger P (Replaces RTF): Rolling PRB >= 60% + Postdata Leader
+    const isPostdataLeader = extras.postdataLeaders.includes(r.name.toLowerCase());
+    const hasStrongPrb = r.prb && r.prb.rollingPrb !== null && r.prb.rollingPrb >= 60;
+    const hasTriggerP = hasStrongPrb && isPostdataLeader;
+    if (hasTriggerP) {
+      triggers.push(`Trigger P (PRB ${r.prb.rollingPrb.toFixed(0)}% + Postdata)`);
+    }
 
     let grade = null;
-    if (hitsTop2TS && hitsTop3RPR && triggers.length >= 3 && (hasTriggerB || hasTriggerA)) grade = "GOLD";
-    else if (hitsTop2TS && hitsTop3RPR && triggers.length >= 2) grade = "SILVER";
+    if (triggers.length >= 3 && (hasTriggerB || hasTriggerA || hasTriggerP)) grade = "GOLD";
+    else if (triggers.length >= 2) grade = "SILVER";
 
     console.log(`  [TIER] ${r.name}: TS_Tier=${tsTier} RPR_Tier=${rprTier} Triggers=${triggers.length} (${triggers.join(", ")}) -> Grade=${grade || "NONE"}`);
     if (!grade) continue;
@@ -900,7 +1041,7 @@ async function generateArthurVanceAlert(qualifiedItem) {
     `🐎 𝗦𝗘𝗟𝗘𝗖𝗧𝗜𝗢𝗡: ${runner.name} (${runner.oddsFrac || "BSP"})\n` +
     `📊 𝗥𝗔𝗧𝗜𝗡𝗚𝗦 & 𝗣𝗥𝗢𝗙𝗜𝗟𝗘: OR ${runner.or || "-"} (${weightShiftStr}) | Adj TS ${runner.adjTS} | Adj RPR ${runner.adjRPR} | Badges: ${badgeStr}\n` +
     `🧭 𝗣𝗔𝗖𝗘 & 𝗖𝗢𝗡𝗡𝗘𝗖𝗧𝗜𝗢𝗡𝗦: ${runner.runStyle} | J: ${runner.jockey || "TBC"}${runner.jockeyClaim ? ` (-${runner.jockeyClaim}lb)` : ""} | T: ${runner.trainer || "TBC"}${runner.trainerRTF ? ` (${runner.trainerRTF}% RTF)` : ""}\n` +
-    `🔥 𝗩𝟭𝟯 𝗧𝗥𝗜𝗚𝗚𝗘𝗥𝗦: ${triggers.join(", ")}\n` +
+    `🔥 𝗩𝟭4 𝗧𝗥𝗜𝗚𝗚𝗘𝗥𝗦: ${triggers.join(", ")}\n` +
     `💰 𝗦𝗧𝗔𝗞𝗜𝗡𝗚: ${staking.vipBet}${staking.bspPlaceBet ? ` | Place Market: ${staking.bspPlaceBet} (${staking.placeNote})` : ""}`;
 
   if (!ANTHROPIC_API_KEY) return fallbackMsg;
@@ -1024,7 +1165,7 @@ async function main() {
   }
   const qualified = [];
   for (const race of parsedRaces) {
-    const res = evaluateV13Race(race, dateISO);
+    const res = await evaluateV14Race(race, dateISO);
     if (res) qualified.push(res);
   }
 
@@ -1063,7 +1204,7 @@ async function main() {
       const freeMsg =
         `🔥 𝗙𝗥𝗘𝗘 𝗦𝗔𝗧𝗨𝗥𝗗𝗔𝗬 𝗧𝗘𝗔𝗦𝗘𝗥 — 𝗟𝗢𝗩𝗘 𝗧𝗢 𝗕𝗘𝗧\n\n` +
         `${vipMessage}\n\n` +
-        `🔓 Full V13 Gold & Silver selections live at lovetobetracing.com`;
+        `🔓 Full V14 Gold & Silver selections live at lovetobetracing.com`;
       await sendTelegram(TELEGRAM_FREE_CHAT_ID, freeMsg);
     }
   }
