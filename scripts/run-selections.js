@@ -633,7 +633,7 @@ function parseSingleRaceChunk(html, url) {
 
   for (let a = 0; a < ratingAnchors.length; a++) {
     const idx = ratingAnchors[a];
-    const start = Math.max(0, idx - 11);
+    const start = Math.max(0, idx - 18);
     const end = Math.min(lines.length, idx + 28);
     const runner = parseRunnerBlock(lines.slice(start, end), forecastMap);
     if (runner && !seenNames.has(runner.name.toLowerCase())) {
@@ -702,46 +702,43 @@ async function scrapeV14RaceExtras(raceUrl) {
       await page.waitForTimeout(1500);
     }
 
-    const formExtract = await page.evaluate(() => {
-      const forms = {};
-      const paces = {};
-      const horseLinks = Array.from(document.querySelectorAll('a[href*="/profile/horse/"]'));
+          const formExtract = await page.evaluate(() => {
+        const forms = {};
+        const paces = {};
+        const text = document.body.innerText || "";
+        const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
 
-      horseLinks.forEach((link) => {
-        const name = link.textContent.trim().replace(/\s*\([A-Z]{2,3}\)\s*$/, "").toLowerCase();
-        if (!name) return;
-        const container = link.closest('[class*="runner" i], [class*="horse" i], section, article, div') || link.parentElement;
-        if (!container) return;
-
-        const pastRuns = [];
-        const rows = container.querySelectorAll("tr");
-        rows.forEach((tr) => {
-          const txt = tr.textContent.replace(/\s+/g, " ").trim();
-          const posMatch = txt.match(/\b(\d+|PU|F|UR|BD|RO|RR)\s*\/\s*(\d+)\b/);
-          if (!posMatch) return;
-          const courseLink = tr.querySelector('a[href*="/results/"]');
-          const rprCell = Array.from(tr.querySelectorAll("td")).map((c) => c.textContent.trim()).find((v) => /^\d{2,3}$/.test(v));
-          pastRuns.push({
-            pos: posMatch[1],
-            runners: parseInt(posMatch[2], 10),
-            course: courseLink ? courseLink.textContent.trim() : "",
-            rpr: rprCell ? parseInt(rprCell, 10) : 0,
-            comment: txt
-          });
-        });
-
-        if (pastRuns.length > 0 && (!forms[name] || pastRuns.length > forms[name].length)) {
-          forms[name] = pastRuns;
-          const recentText = pastRuns.slice(0, 4).map((r) => r.comment).join(" ");
-          if (/\b(?:led|made all|disputed lead|pressed leader|soon led)\b/i.test(recentText)) paces[name] = "Led";
-          else if (/\b(?:tracked leaders?|chased leaders?|prominent|handy|close up)\b/i.test(recentText)) paces[name] = "Tracked Leaders";
-          else if (/\b(?:mid[- ]division|midfield)\b/i.test(recentText)) paces[name] = "Mid-Division";
-          else if (/\b(?:held up|in rear|towards rear|slowly into stride)\b/i.test(recentText)) paces[name] = "Held Up";
+        let currentHorse = null;
+        for (let i = 0; i < lines.length; i++) {
+          const line = lines[i];
+          if (/^[A-Z][A-Za-z'’.\-\s]{2,32}(?:\s+\([A-Z]{2,3}\))?$/.test(line) && !/^(Spotlights|Form|Card|Compact|Smart Stats|Settings|Odds|Course|Time|Going|Runners)/i.test(line)) {
+            currentHorse = line.replace(/\s*\([A-Z]{2,3}\)\s*$/, "").toLowerCase();
+            continue;
+          }
+          if (!currentHorse) continue;
+          const posMatch = line.match(/\b(\d+|PU|F|UR|BD|RO|RR)\s*\/\s*(\d+)\b/);
+          if (posMatch) {
+            if (!forms[currentHorse]) forms[currentHorse] = [];
+            forms[currentHorse].push({
+              pos: posMatch[1],
+              runners: parseInt(posMatch[2], 10),
+              course: line,
+              rpr: 0,
+              comment: line
+            });
+          }
         }
-      });
 
-      return { forms, paces };
-    });
+        for (const [horse, runs] of Object.entries(forms)) {
+          const recentText = runs.slice(0, 4).map((r) => r.comment).join(" ");
+          if (/\b(?:led|made all|disputed lead|pressed leader|soon led)\b/i.test(recentText)) paces[horse] = "Led";
+          else if (/\b(?:tracked leaders?|chased leaders?|prominent|handy|close up)\b/i.test(recentText)) paces[horse] = "Tracked Leaders";
+          else if (/\b(?:mid[- ]division|midfield)\b/i.test(recentText)) paces[horse] = "Mid-Division";
+          else if (/\b(?:held up|in rear|towards rear|slowly into stride)\b/i.test(recentText)) paces[horse] = "Held Up";
+        }
+
+        return { forms, paces };
+      });
 
     Object.assign(runnerForms, formExtract.forms);
     Object.assign(runnerPace, formExtract.paces);
@@ -1080,7 +1077,8 @@ async function generateArthurVanceAlert(qualifiedItem) {
     `📍 ${race.time} ${race.course} | ${race.title} (Class ${race.raceClass}, ${race.distanceText}, ${race.going})\n` +
     `🐎 𝗦𝗘𝗟𝗘𝗖𝗧𝗜𝗢𝗡: ${runner.name} (${runner.oddsFrac || "BSP"})\n` +
     `📊 𝗥𝗔𝗧𝗜𝗡𝗚𝗦 & 𝗣𝗥𝗢𝗙𝗜𝗟𝗘: OR ${runner.or || "-"} (${weightShiftStr}) | Adj TS ${runner.adjTS} | Adj RPR ${runner.adjRPR} | Badges: ${badgeStr}\n` +
-    `🧭 𝗣𝗔𝗖𝗘 & 𝗖𝗢𝗡𝗡𝗘𝗖𝗧𝗜𝗢𝗡𝗦: ${runner.runStyle} | J: ${runner.jockey || "TBC"}${runner.jockeyClaim ? ` (-${runner.jockeyClaim}lb)` : ""} | T: ${runner.trainer || "TBC"}${runner.trainerRTF ? ` (${runner.trainerRTF}% RTF)` : ""}\n` +
+    `🧭 𝗣𝗔𝗖𝗘 & 𝗖𝗢𝗡𝗡𝗘𝗖𝗧𝗜𝗢𝗡𝗦: ${runner.runStyle} | J: ${runner.jockey || "TBC"}${runner.jockeyClaim ? ` (-${runner.jockeyClaim}lb)` : ""} | T: ${runner.trainer || "TBC"}${runner.prb && runner.prb.rollingPrb !== null ? ` | PRB: ${runner.prb.rollingPrb.toFixed(0)}%` : ""}
+\n` +
     `🔥 𝗩𝟭4 𝗧𝗥𝗜𝗚𝗚𝗘𝗥𝗦: ${triggers.join(", ")}\n` +
     `💰 𝗦𝗧𝗔𝗞𝗜𝗡𝗚: ${staking.vipBet}${staking.bspPlaceBet ? ` | Place Market: ${staking.bspPlaceBet} (${staking.placeNote})` : ""}`;
 
