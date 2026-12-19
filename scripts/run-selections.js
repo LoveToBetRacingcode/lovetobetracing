@@ -431,7 +431,7 @@ function parseRunnerBlock(blockLines, forecastMap) {
 
   let jockey = "";
   let jockeyClaim = 0;
-    const jMatch = joined.match(/\bJ:\s*(?:\|\s*)?(?:(\d)\s*\|\s*)?([A-Za-z'’.\-\s]+?)(?:\s*\((\d)\))?(?:\s*\||\bT:|\bOR\b|\bTS\b|$)/i);
+    const jMatch = joined.match(/\bJ:\s*(?:\|\s*)?(?:[0-9]+\s*\|\s*)?([A-Za-z][A-Za-z'’.\-\s]+?)(?:\s*\(\s*(\d+)\s*\))?(?:\s*\||\bT:|\bOR\b|\bTS\b|$)/i);
   if (jMatch) {
     jockey = (jMatch[2] || "").trim();
     if (jMatch[3]) jockeyClaim = parseInt(jMatch[3], 10);
@@ -487,7 +487,7 @@ function parseRunnerBlock(blockLines, forecastMap) {
   const foCol = joined.match(/\bFo\s*:?\s*([✓✔X?])/i);
   if (foCol) postdataFo = foCol[1] === "X" ? "X" : foCol[1] === "?" ? "?" : "TICK";
 
-  let runStyle = "Tracked Leaders";
+  let runStyle = "Unknown";
   if (/\b(?:led|front[- ]runner|prominent|make all|made all)\b/i.test(joined)) runStyle = "Led";
   else if (/\b(?:tracked leaders?|handy|close up|chased leaders?)\b/i.test(joined)) runStyle = "Tracked Leaders";
   else if (/\b(?:mid[- ]division|midfield)\b/i.test(joined)) runStyle = "Mid-Division";
@@ -609,8 +609,8 @@ function parseSingleRaceChunk(html, url) {
   const isAW = AW_COURSES.has(normalizeCourse(course)) || /\b(?:aw|all-weather|polytrack|tapeta|fibresand)\b/i.test(headerScope);
   if (going === "Unknown" && isAW) going = "Standard";
 
-  const isHurdle = /\bhurdle\b/i.test(raceTitle);
-  const isChase = /\b(?:chase|steeplechase)\b/i.test(raceTitle);
+  const isHurdle = /\bhurdle\b/i.test(raceTitle) || /\bNo\.\s*of\s*hurdles\b/i.test(fullText) || /\bhurdle\b/i.test(headerScope);
+  const isChase = /\b(?:chase|steeplechase)\b/i.test(raceTitle) || /\bNo\.\s*of\s*fences\b/i.test(fullText) || /\b(?:chase|steeplechase)\b/i.test(headerScope);
   const code = isChase ? "Chase" : isHurdle ? "Hurdle" : isAW ? "AW" : "Flat";
 
   const forecastMap = parseBettingForecastFromText(fullText);
@@ -658,59 +658,93 @@ function parseSingleRaceChunk(html, url) {
 async function scrapeV14RaceExtras(raceUrl) {
   const baseUrl = raceUrl.replace(/\/all-races$/, "").replace(/\/$/, "");
   if (!/\/\d+$/.test(baseUrl)) {
-    return { postdataLeaders: [], postdataScores: {}, runnerForms: {} };
+    return { postdataLeaders: [], postdataScores: {}, runnerForms: {}, runnerPace: {} };
   }
 
   const context = await getPlaywrightContext();
   const page = await context.newPage();
   const postdataScores = {};
   const runnerForms = {};
+  const runnerPace = {};
 
   try {
-    // 1. Postdata Tab
-    await page.goto(`${baseUrl}/postdata`, { waitUntil: "domcontentloaded", timeout: 25000 });
-    await page.waitForTimeout(800);
+    await page.goto(baseUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
+    const acceptBtn = page.locator("#onetrust-accept-btn-handler");
+    if (await acceptBtn.isVisible({ timeout: 1500 }).catch(() => false)) {
+      await acceptBtn.click().catch(() => {});
+    }
+    await page.waitForTimeout(1000);
+
+    // 1. Click Postdata tab inline
+    const pdTab = page.locator('button:has-text("Postdata"), a:has-text("Postdata"), [data-test-selector*="postdata" i]').first();
+    if (await pdTab.isVisible({ timeout: 2500 }).catch(() => false)) {
+      await pdTab.click().catch(() => {});
+      await page.waitForTimeout(1200);
+    }
+
     const pdData = await page.evaluate(() => {
       const out = {};
-      document.querySelectorAll('[data-test-selector="postdata-row"], table tbody tr').forEach((row) => {
-        const nameEl = row.querySelector('[data-test-selector="horse-name"], a[href*="/profile/horse/"]');
-        if (!nameEl) return;
-        const name = nameEl.textContent.trim().replace(/\s*\([A-Z]{2,3}\)\s*$/, "").toLowerCase();
-        const ticks = row.querySelectorAll('[class*="tick"], [class*="positive"], svg[data-icon="check"]').length;
-        out[name] = ticks;
+      document.querySelectorAll("tr, [class*='postdata' i]").forEach((row) => {
+        const link = row.querySelector('a[href*="/profile/horse/"]');
+        if (!link) return;
+        const name = link.textContent.trim().replace(/\s*\([A-Z]{2,3}\)\s*$/, "").toLowerCase();
+        const ticks = row.querySelectorAll('[class*="tick" i], [class*="positive" i], svg').length;
+        if (ticks > 0) out[name] = Math.max(out[name] || 0, ticks);
       });
       return out;
     });
     Object.assign(postdataScores, pdData);
 
-    // 2. Form Tab (field sizes + course RPRs for PRB)
-    await page.goto(`${baseUrl}/form`, { waitUntil: "domcontentloaded", timeout: 25000 });
-    await page.waitForTimeout(800);
-    const formData = await page.evaluate(() => {
-      const out = {};
-      document.querySelectorAll('[data-test-selector="runner-form-container"], .rp-horseTable__mainRow').forEach((block) => {
-        const nameEl = block.querySelector('[data-test-selector="horse-name"], a[href*="/profile/horse/"]');
-        if (!nameEl) return;
-        const name = nameEl.textContent.trim().replace(/\s*\([A-Z]{2,3}\)\s*$/, "").toLowerCase();
+    // 2. Click Form tab inline (pulls field sizes for PRB + in-running comments for Pace)
+    const formTab = page.locator('button:has-text("Form"), a:has-text("Form"), [data-test-selector*="form" i]').first();
+    if (await formTab.isVisible({ timeout: 2500 }).catch(() => false)) {
+      await formTab.click().catch(() => {});
+      await page.waitForTimeout(1500);
+    }
+
+    const formExtract = await page.evaluate(() => {
+      const forms = {};
+      const paces = {};
+      const horseLinks = Array.from(document.querySelectorAll('a[href*="/profile/horse/"]'));
+
+      horseLinks.forEach((link) => {
+        const name = link.textContent.trim().replace(/\s*\([A-Z]{2,3}\)\s*$/, "").toLowerCase();
+        if (!name) return;
+        const container = link.closest('[class*="runner" i], [class*="horse" i], section, article, div') || link.parentElement;
+        if (!container) return;
+
         const pastRuns = [];
-        block.querySelectorAll('tbody tr, [data-test-selector="form-row"]').forEach((r) => {
-          const text = r.textContent.replace(/\s+/g, " ").trim();
-          const posMatch = text.match(/\b(\d+|PU|F|UR|BD|RO|RR)\s*\/\s*(\d+)\b/);
+        const rows = container.querySelectorAll("tr");
+        rows.forEach((tr) => {
+          const txt = tr.textContent.replace(/\s+/g, " ").trim();
+          const posMatch = txt.match(/\b(\d+|PU|F|UR|BD|RO|RR)\s*\/\s*(\d+)\b/);
           if (!posMatch) return;
-          const courseEl = r.querySelector('a[href*="/results/"], [data-test-selector="course-name"]');
-          const rprEl = r.querySelector('[data-test-selector="rpr"]');
+          const courseLink = tr.querySelector('a[href*="/results/"]');
+          const rprCell = Array.from(tr.querySelectorAll("td")).map((c) => c.textContent.trim()).find((v) => /^\d{2,3}$/.test(v));
           pastRuns.push({
             pos: posMatch[1],
             runners: parseInt(posMatch[2], 10),
-            course: courseEl ? courseEl.textContent.trim() : "",
-            rpr: rprEl ? parseInt(rprEl.textContent.trim(), 10) || 0 : 0
+            course: courseLink ? courseLink.textContent.trim() : "",
+            rpr: rprCell ? parseInt(rprCell, 10) : 0,
+            comment: txt
           });
         });
-        out[name] = pastRuns;
+
+        if (pastRuns.length > 0 && (!forms[name] || pastRuns.length > forms[name].length)) {
+          forms[name] = pastRuns;
+          const recentText = pastRuns.slice(0, 4).map((r) => r.comment).join(" ");
+          if (/\b(?:led|made all|disputed lead|pressed leader|soon led)\b/i.test(recentText)) paces[name] = "Led";
+          else if (/\b(?:tracked leaders?|chased leaders?|prominent|handy|close up)\b/i.test(recentText)) paces[name] = "Tracked Leaders";
+          else if (/\b(?:mid[- ]division|midfield)\b/i.test(recentText)) paces[name] = "Mid-Division";
+          else if (/\b(?:held up|in rear|towards rear|slowly into stride)\b/i.test(recentText)) paces[name] = "Held Up";
+        }
       });
-      return out;
+
+      return { forms, paces };
     });
-    Object.assign(runnerForms, formData);
+
+    Object.assign(runnerForms, formExtract.forms);
+    Object.assign(runnerPace, formExtract.paces);
   } catch (err) {
     console.warn(`[V14 Extras] Skipped extras for ${baseUrl}: ${err.message}`);
   } finally {
@@ -725,7 +759,7 @@ async function scrapeV14RaceExtras(raceUrl) {
     ? Object.keys(postdataScores).filter((k) => postdataScores[k] === maxTicks)
     : [];
 
-  return { postdataLeaders, postdataScores, runnerForms };
+  return { postdataLeaders, postdataScores, runnerForms, runnerPace };
 }
 
 function computePrbStats(runs, currentCourse, overallRpr) {
